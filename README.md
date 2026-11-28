@@ -1,37 +1,37 @@
 # FiraPlexCode
 
-FiraPlexCode pairs Fira Code Nerd Font’s upright faces with IBM Plex Mono’s true italics. All four faces—Regular, Bold, Italic, and Bold Italic—include Fira Code’s programming ligatures and Nerd Font icons.
+FiraPlexCode combines Fira Code Nerd Font with IBM Plex Mono italics. All four styles have programming ligatures and Nerd Font icons.
 
 ![FiraPlexCode sample](docs/images/firaplexcode-sample.png)
 
-| Font family | Best for |
+| Font family | Use |
 | --- | --- |
-| `FiraPlexCode Nerd Font` | Code editors; icons can extend past one character cell |
-| `FiraPlexCode Nerd Font Mono` | Terminals; icons fit in a single cell |
-| `FiraPlexCode Nerd Font Propo` | Interfaces with proportional icons in the upright faces; italic icons still use single-cell widths |
+| `FiraPlexCode Nerd Font` | Editors; icons can extend beyond one cell |
+| `FiraPlexCode Nerd Font Mono` | Terminals; icons fit in one cell |
+| `FiraPlexCode Nerd Font Propo` | Proportional upright icons; italic icons stay single-cell |
 
 ## Desktop
 
-Download a variant ZIP from [Releases](https://github.com/Kenshin2438/FiraPlexCode/releases), install all four `.ttf` files, and select the family name above in your editor or terminal. See [preview/README.md](preview/README.md) for configuration examples.
+Download a desktop ZIP from [Releases], install its four TTFs, and select the family in your editor or terminal. See [installation and editor settings](preview/README.md#desktop-setup).
 
 ## Web
 
-Download a `*-web-<version>.zip` from [Releases](https://github.com/Kenshin2438/FiraPlexCode/releases), or build it locally. Upload `fonts.css` and its `.woff2` files to the same directory on your site, and keep `LICENSES.md` and `licenses/` with them. For example, using the Mono ZIP:
+Get a `*-web-<version>.zip` from [Releases] or [build it locally](#build-locally). Serve `fonts.css` and its WOFF2 files from the same directory, with `LICENSES.md` and `licenses/` alongside them. For the Mono package:
 
 ```html
 <link rel="stylesheet" href="/fonts/firaplexcode/fonts.css">
 <style>
-  pre, code, kbd, samp {
+  pre, code {
     font-family: "FiraPlexCode Nerd Font Mono", ui-monospace, monospace;
   }
 </style>
 ```
 
-The stylesheet declares both weights (400 and 700) in normal and italic styles. WOFF2 retains the same glyphs, ligatures, and Nerd Font icons as the desktop TTFs; these are full fonts, not subsets. Choose one variant unless your site needs several. When serving fonts from a different origin, allow cross-origin requests for the font files.
+The WOFF2 files are not subsetted: they include the same glyphs and ligatures as the TTFs. If you serve them from another origin, configure CORS on the font host.
 
 ## Build locally
 
-Install [uv](https://docs.astral.sh/uv/) and FontForge with Python bindings (`brew install fontforge` on macOS, or `sudo apt install fontforge python3-fontforge` on Debian/Ubuntu). Then run these commands from the repository root:
+Install [uv](https://docs.astral.sh/uv/) and FontForge with Python bindings: `brew install fontforge` (macOS) or `sudo apt install fontforge python3-fontforge` (Debian/Ubuntu). From the repository root:
 
 ```bash
 uv sync --locked
@@ -47,14 +47,13 @@ uv run --locked python scripts/verify.py
 uv run --locked python scripts/package.py
 ```
 
-- `fetch_sources.py` verifies the pinned upstream archives against hashes in `config.json`. If GitHub is unreachable, set `GH_MIRROR` to a mirror you trust; pinned downloads still have to match the same hashes.
-- Stage 1 normalizes the Plex italics to Fira Code’s metrics, drops hinting tied to the old units per em, and grafts the matching Fira Code `calt` lookups. Stage 2 adds icons to the italic faces and stamps the final family and style metadata on all four faces.
-- To build just one variant, pass `--variant standard`, `--variant mono`, or `--variant propo` to each of the four commands after `fetch_sources.py`.
-- `dist/` contains separate desktop and web ZIPs for each built variant. A full build adds `FiraPlexCode-all-<version>.zip` and `FiraPlexCode-all-web-<version>.zip`. Loose WOFF2 and CSS are in `dist/web/<SuffixCompact>/`.
+- **Outputs:** `dist/` contains per-variant desktop and web ZIPs, plus combined ZIPs when building all variants. Ready-to-serve files are in `dist/web/<SuffixCompact>/`.
+- **Single variant:** Append `--variant standard`, `--variant mono`, or `--variant propo` to each command after `fetch_sources.py`.
+- **Downloads:** Source archives are checked against `config.json`. If GitHub is unreachable for `fetch_sources.py`, set `GH_MIRROR` to a trusted mirror; hashes are still checked for pinned versions.
 
-## Preview and checks
+## Development
 
-After packaging all variants, run `uv run --locked python -m http.server 8000` and open <http://localhost:8000/preview/>. The preview uses the packaged WOFF2 files directly. To regenerate the image above, run `uv run --locked python scripts/render_sample_image.py`.
+See [local preview](preview/README.md#web-preview) to try the packaged WOFF2. GitHub Actions builds and verifies the fonts; `v*` tags publish the ZIPs to [Releases].
 
 ```bash
 uv run --locked ruff check .
@@ -62,6 +61,10 @@ uv run --locked ruff format --check .
 uv run --locked python -m unittest discover -s tests
 ```
 
+To regenerate the sample image after building, run `uv run --locked python scripts/render_sample_image.py`.
+
 ## Licenses
 
 The build scripts are MIT-licensed. The generated fonts are distributed under SIL OFL 1.1 with notices for their upstream icon sets; see [LICENSES.md](LICENSES.md).
+
+[Releases]: https://github.com/Kenshin2438/FiraPlexCode/releases

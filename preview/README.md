@@ -1,88 +1,44 @@
-# Quick preview
+# Preview and desktop setup
 
-## 1. Local web preview (no install)
+## Web preview
 
-Finish the [build and packaging steps](../README.md#build-locally) first. Then, from the repository root:
-
-```bash
-uv run --locked python -m http.server 8000
-# then open http://localhost:8000/preview/ in a browser
-```
-
-The page loads the release WOFF2s from `dist/web/` using their generated CSS.
-Switch the family or size, or toggle ligatures. If the selected family is
-missing a face, the page reports it rather than silently relying on fallback.
-
-## 2. Try in your terminal / editor without permanent install
-
-### Linux (per-user font directory)
-
-Linux honours fonts in `~/.local/share/fonts/`. Drop the four files of
-the variant you want (Mono is recommended for terminals) into a
-subdirectory and refresh the cache:
+[Build and package all variants](../README.md#build-locally), then serve the repository from its root:
 
 ```bash
-mkdir -p ~/.local/share/fonts/FiraPlexCode
-cp build/stage2/NerdFontMono/*.ttf ~/.local/share/fonts/FiraPlexCode/
-fc-cache -f ~/.local/share/fonts
-fc-list | grep -i firaplex
+uv run --locked python -m http.server --bind 127.0.0.1 8000
 ```
 
-Then in your terminal/editor set the font to **FiraPlexCode Nerd Font Mono**
-   (or **FiraPlexCode Nerd Font** / **FiraPlexCode Nerd Font Propo**).
+Open <http://127.0.0.1:8000/preview/> to switch variants, sizes, and ligatures. The page loads WOFF2 from `dist/web/` and reports any missing styles.
 
-To remove later: `rm -rf ~/.local/share/fonts/FiraPlexCode && fc-cache -f`.
+## Desktop setup
 
-### macOS
+Extract a desktop ZIP or use the TTFs from `build/stage2/`. Install all four styles of the variant you want:
 
-Open Font Book, drag in the four `*.ttf` from `build/stage2/<variant>/`,
-choose "Install for me only". To uninstall, select them in Font Book and
-press delete.
+- **Linux:** Copy the TTFs to `~/.local/share/fonts/FiraPlexCode/` and run `fc-cache -f`.
+- **macOS:** Open the TTFs in Font Book and install them.
+- **Windows:** Right-click the TTFs and choose **Install**.
 
-### Windows
+Set your editor or terminal to the installed family. For example, for Mono:
 
-Right-click each `.ttf` and choose "Install for current user". Or copy
-into `%LOCALAPPDATA%\Microsoft\Windows\Fonts\` (no admin needed).
-
-## 3. VS Code / terminal config snippet
-
-Once installed (Mono variant recommended for monospace contexts):
-
-**VS Code `settings.json`:**
+**VS Code** (`settings.json`)
 
 ```jsonc
 {
-  "editor.fontFamily": "'FiraPlexCode Nerd Font Mono', Menlo, Consolas, monospace",
+  "editor.fontFamily": "'FiraPlexCode Nerd Font Mono', monospace",
   "editor.fontLigatures": true,
   "terminal.integrated.fontFamily": "'FiraPlexCode Nerd Font Mono'"
 }
 ```
 
-**Alacritty (`alacritty.toml`):**
+**Alacritty** (`alacritty.toml`)
 
 ```toml
 [font.normal]
 family = "FiraPlexCode Nerd Font Mono"
-
-[font.italic]
-family = "FiraPlexCode Nerd Font Mono"
-style = "Italic"
 ```
 
-**WezTerm (`wezterm.lua`):**
+**WezTerm** (`wezterm.lua`)
 
 ```lua
-config.font = wezterm.font_with_fallback {
-  { family = "FiraPlexCode Nerd Font Mono", harfbuzz_features = { "calt=1", "liga=1" } },
-}
+config.font = wezterm.font("FiraPlexCode Nerd Font Mono")
 ```
-
-## What to look for in the preview
-
-| Region                 | What changed vs upstream                          |
-|------------------------|---------------------------------------------------|
-| Regular / Bold letters | Pure FiraCode Nerd Font - all ligatures intact    |
-| Italic / BoldItalic    | IBM Plex Mono true italic - notice `f a r k x` flowing |
-| `=>` `<=` `==` `!=`    | Render as ligatures in ALL four styles - FiraCode's `calt` rules are grafted into the italics in Stage 1, matching the italic letters to upright ligature glyphs |
-| Icon row               | Nerd Font PUA glyphs across all four styles       |
-| Italic icon row        | Stage 2 successfully patched icons into italics   |

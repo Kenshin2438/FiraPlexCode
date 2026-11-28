@@ -7,7 +7,8 @@ import argparse
 import os
 import shlex
 import subprocess
-from contextlib import ExitStack
+from collections.abc import Iterator
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -27,7 +28,7 @@ from _common import (
     variant_family,
     variant_ids,
 )
-from build_firaplex import set_face_metadata
+from _metadata import set_face_metadata
 
 log = make_logger("patch")
 
@@ -85,6 +86,13 @@ def run_patcher(patcher: Path, ttf: Path, out_dir: Path, variant_flags: list[str
     return candidates[0]
 
 
+@contextmanager
+def patched_italic(patcher: Path, source: Path, flags: list[str]) -> Iterator[Path]:
+    # Keep FontForge's output available until the final face has been saved.
+    with TemporaryDirectory(prefix="firaplex-patch-") as scratch:
+        yield run_patcher(patcher, source, Path(scratch), flags)
+
+
 def patch_variant(
     variant: dict, stage1_dir: Path, stage2_dir: Path, cfg: dict, patcher: Path
 ) -> None:
@@ -95,11 +103,12 @@ def patch_variant(
         if not source.is_file():
             raise FileNotFoundError(source)
         output = stage2_font(stage2_dir, cfg, variant, style_name)
-        with ExitStack() as stack:
-            if style.is_italic:
-                scratch = stack.enter_context(TemporaryDirectory(prefix="firaplex-patch-"))
-                source = run_patcher(patcher, source, Path(scratch), variant["patcher_flags"])
-            font = stack.enter_context(TTFont(source))
+        face_source = (
+            patched_italic(patcher, source, variant["patcher_flags"])
+            if style.is_italic
+            else nullcontext(source)
+        )
+        with face_source as face_path, TTFont(face_path) as font:
             set_face_metadata(font, cfg, variant, family, style)
             save_font(font, output)
         log(f"  -> {output}")

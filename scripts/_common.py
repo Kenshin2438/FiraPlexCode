@@ -60,19 +60,6 @@ STYLES = {
     "BoldItalic": StyleSpec("Bold Italic", is_bold=True, is_italic=True),
 }
 
-# Windows Unicode/en-US and Mac Roman/English.
-NAME_PLATFORMS = ((3, 1, 0x409), (1, 0, 0))
-
-
-def set_name_records(font, records: dict[int, str]) -> None:
-    # Remove stale localized copies too, but leave unrelated feature UI names alone.
-    names = font["name"]
-    for name_id, value in records.items():
-        names.removeNames(nameID=name_id)
-        if value:
-            for platform in NAME_PLATFORMS:
-                names.setName(value, name_id, *platform)
-
 
 def variant_compact_suffix(suffix: str) -> str:
     return suffix.replace(" ", "")

@@ -3,14 +3,126 @@
 from __future__ import annotations
 
 import copy
-from collections.abc import Iterator
+from collections.abc import Callable, Iterable, Iterator
 from pathlib import Path
 
 from fontTools.ttLib import TTFont
 from fontTools.ttLib.tables import otTables
 
 
-def _lookup_nodes(lookup) -> Iterator[object]:
+def graft_ligatures(target: TTFont, donor_path: Path) -> tuple[int, int]:
+    """Copy calt and its dependencies after the target has been scaled to donor UPM."""
+    with TTFont(donor_path) as donor:
+        donor_gsub = donor["GSUB"].table
+        donor_lookups = donor_gsub.LookupList.Lookup
+        calt_lookup_indices = {
+            lookup_index
+            for record in donor_gsub.FeatureList.FeatureRecord
+            if record.FeatureTag == "calt"
+            for lookup_index in record.Feature.LookupListIndex
+        }
+        lookup_indices = _donor_lookup_closure(donor_lookups, calt_lookup_indices)
+        copied_lookups = {index: copy.deepcopy(donor_lookups[index]) for index in lookup_indices}
+        glyph_count = _copy_referenced_glyphs(target, donor, copied_lookups.values())
+
+    # Coverage sorting needs the new glyph IDs, not the cached map from before the graft.
+    glyph_ids = target.getReverseGlyphMap(rebuild=True)
+    target_gsub = target["GSUB"].table
+    lookup_index_map = _append_lookups(target_gsub.LookupList, copied_lookups, glyph_ids)
+    _register_calt_feature(
+        target_gsub, [lookup_index_map[index] for index in sorted(calt_lookup_indices)]
+    )
+    return glyph_count, len(copied_lookups)
+
+
+def _donor_lookup_closure(
+    lookups: list[otTables.Lookup], calt_lookup_indices: set[int]
+) -> list[int]:
+    pending = list(calt_lookup_indices)
+    closure = set()
+    while pending:
+        index = pending.pop()
+        if index in closure:
+            continue
+        closure.add(index)
+        pending.extend(record.LookupListIndex for record in _subst_lookup_records(lookups[index]))
+
+    # Keep donor lookup order, not the order in which contextual rules reference lookups.
+    return sorted(closure)
+
+
+def _copy_referenced_glyphs(
+    target: TTFont, donor: TTFont, lookups: Iterable[otTables.Lookup]
+) -> int:
+    donor_glyph_order = donor.getGlyphOrder()
+    donor_only_glyphs = set(donor_glyph_order).difference(target.getGlyphOrder())
+    glyphs_to_copy = {
+        value
+        for lookup in lookups
+        for value in _lookup_values(lookup)
+        if isinstance(value, str) and value in donor_only_glyphs
+    }
+
+    # Keep Plex outlines for shared names; donor order determines the new glyph IDs.
+    target_glyf, donor_glyf = target["glyf"], donor["glyf"]
+    target_hmtx, donor_hmtx = target["hmtx"], donor["hmtx"]
+    for glyph_name in donor_glyph_order:
+        if glyph_name in glyphs_to_copy:
+            target_glyf[glyph_name] = copy.deepcopy(donor_glyf[glyph_name])
+            target_hmtx[glyph_name] = donor_hmtx[glyph_name]
+    return len(glyphs_to_copy)
+
+
+def _append_lookups(
+    lookup_list: otTables.LookupList,
+    copied_lookups: dict[int, otTables.Lookup],
+    glyph_ids: dict[str, int],
+) -> dict[int, int]:
+    # Append after Plex's lookups so the existing rules keep their lookup indices.
+    lookup_index_map = {
+        donor_index: target_index
+        for target_index, donor_index in enumerate(copied_lookups, start=len(lookup_list.Lookup))
+    }
+    for lookup in copied_lookups.values():
+        _sort_coverages(lookup, glyph_ids.__getitem__)
+        for record in _subst_lookup_records(lookup):
+            record.LookupListIndex = lookup_index_map[record.LookupListIndex]
+
+    lookup_list.Lookup.extend(copied_lookups.values())
+    lookup_list.LookupCount = len(lookup_list.Lookup)
+    return lookup_index_map
+
+
+def _register_calt_feature(gsub: otTables.GSUB, lookup_indices: list[int]) -> None:
+    feature = otTables.Feature()
+    feature.FeatureParams = None
+    feature.LookupListIndex = lookup_indices
+    feature.LookupCount = len(lookup_indices)
+    record = otTables.FeatureRecord()
+    record.FeatureTag = "calt"
+    record.Feature = feature
+
+    feature_list = gsub.FeatureList
+    feature_index = len(feature_list.FeatureRecord)
+    feature_list.FeatureRecord.append(record)
+    feature_list.FeatureCount = len(feature_list.FeatureRecord)
+    for script_record in gsub.ScriptList.ScriptRecord:
+        script = script_record.Script
+        lang_systems = [script.DefaultLangSys]
+        lang_systems.extend(lang_record.LangSys for lang_record in script.LangSysRecord)
+        for lang_sys in lang_systems:
+            if lang_sys is not None:
+                lang_sys.FeatureIndex.append(feature_index)
+                lang_sys.FeatureCount = len(lang_sys.FeatureIndex)
+
+
+def _subst_lookup_records(lookup: otTables.Lookup) -> Iterator[otTables.SubstLookupRecord]:
+    for value in _lookup_values(lookup):
+        if isinstance(value, otTables.SubstLookupRecord):
+            yield value
+
+
+def _lookup_values(lookup: otTables.Lookup) -> Iterator[object]:
     # Glyph names can occur in mapping keys as well as rule/coverage values.
     pending = [lookup]
     seen = set()
@@ -30,7 +142,7 @@ def _lookup_nodes(lookup) -> Iterator[object]:
                 pending.extend(vars(node).values())
 
 
-def _sort_coverages(lookup, gid_of) -> None:
+def _sort_coverages(lookup: otTables.Lookup, glyph_id: Callable[[str], int]) -> None:
     # Single and multiple substitutions compile their maps in target glyph order.
     if lookup.LookupType in (1, 2):
         return
@@ -41,102 +153,18 @@ def _sort_coverages(lookup, gid_of) -> None:
             # Format 1 rule sets must follow the matching coverage glyphs.
             pairs = sorted(
                 zip(subtable.Coverage.glyphs, subtable.ChainSubRuleSet, strict=True),
-                key=lambda pair: gid_of(pair[0]),
+                key=lambda pair: glyph_id(pair[0]),
             )
             subtable.Coverage.glyphs = [glyph for glyph, _ in pairs]
             subtable.ChainSubRuleSet = [rules for _, rules in pairs]
         elif subtable.Format == 2:
-            subtable.Coverage.glyphs.sort(key=gid_of)
+            subtable.Coverage.glyphs.sort(key=glyph_id)
         elif subtable.Format == 3:
             for coverage in (
                 *subtable.BacktrackCoverage,
                 *subtable.InputCoverage,
                 *subtable.LookAheadCoverage,
             ):
-                coverage.glyphs.sort(key=gid_of)
+                coverage.glyphs.sort(key=glyph_id)
         else:
             raise ValueError(f"Unexpected chained substitution format: {subtable.Format}")
-
-
-def _nested_records(lookup) -> Iterator[otTables.SubstLookupRecord]:
-    return (node for node in _lookup_nodes(lookup) if isinstance(node, otTables.SubstLookupRecord))
-
-
-def graft_ligatures(target: TTFont, donor_path: Path) -> tuple[int, int]:
-    """Copy calt and its dependencies after the target has been scaled to donor UPM."""
-    with TTFont(donor_path) as donor:
-        donor_names = set(donor.getGlyphOrder())
-        donor_gsub = donor["GSUB"].table
-        donor_lookups = donor_gsub.LookupList.Lookup
-
-        top_level = {
-            i
-            for fr in donor_gsub.FeatureList.FeatureRecord
-            if fr.FeatureTag == "calt"
-            for i in fr.Feature.LookupListIndex
-        }
-        all_indices = set()
-        pending = list(top_level)
-        while pending:
-            index = pending.pop()
-            if index not in all_indices:
-                all_indices.add(index)
-                pending.extend(
-                    record.LookupListIndex for record in _nested_records(donor_lookups[index])
-                )
-
-        ordered = sorted(all_indices)
-        lookups = [copy.deepcopy(donor_lookups[i]) for i in ordered]
-        refs = {
-            node
-            for lookup in lookups
-            for node in _lookup_nodes(lookup)
-            if isinstance(node, str) and node in donor_names
-        }
-
-        # Shared glyph names keep their italic outlines; new ligature glyphs stay upright.
-        target_names = set(target.getGlyphOrder())
-        target_glyf, donor_glyf = target["glyf"], donor["glyf"]
-        target_hmtx, donor_hmtx = target["hmtx"], donor["hmtx"]
-        appended = 0
-        for name in donor.getGlyphOrder():
-            if name not in refs or name in target_names:
-                continue
-            target_glyf[name] = copy.deepcopy(donor_glyf[name])
-            target_hmtx[name] = donor_hmtx[name]
-            appended += 1
-
-    # The reverse map may be cached from before we appended glyphs.
-    gid_of = target.getReverseGlyphMap(rebuild=True).__getitem__
-    target_gsub = target["GSUB"].table
-    lookup_list = target_gsub.LookupList.Lookup
-    base = len(lookup_list)
-    remap = {old: base + pos for pos, old in enumerate(ordered)}
-    for lookup in lookups:
-        _sort_coverages(lookup, gid_of)
-        for record in _nested_records(lookup):
-            record.LookupListIndex = remap[record.LookupListIndex]
-    lookup_list.extend(lookups)
-    target_gsub.LookupList.LookupCount = len(lookup_list)
-
-    feature = otTables.Feature()
-    feature.FeatureParams = None
-    feature.LookupListIndex = [remap[i] for i in sorted(top_level)]
-    feature.LookupCount = len(feature.LookupListIndex)
-    record = otTables.FeatureRecord()
-    record.FeatureTag = "calt"
-    record.Feature = feature
-    target_gsub.FeatureList.FeatureRecord.append(record)
-    target_gsub.FeatureList.FeatureCount = len(target_gsub.FeatureList.FeatureRecord)
-    feature_index = target_gsub.FeatureList.FeatureCount - 1
-    for script_record in target_gsub.ScriptList.ScriptRecord:
-        lang_systems = [script_record.Script.DefaultLangSys] + [
-            lr.LangSys for lr in script_record.Script.LangSysRecord
-        ]
-        for lang_sys in lang_systems:
-            if lang_sys is None:
-                continue
-            lang_sys.FeatureIndex.append(feature_index)
-            lang_sys.FeatureCount = len(lang_sys.FeatureIndex)
-
-    return appended, len(ordered)

@@ -11,6 +11,7 @@ from __future__ import annotations
 import argparse
 import sys
 import zipfile
+from dataclasses import dataclass
 from pathlib import Path
 from shutil import copyfile
 from tempfile import TemporaryDirectory
@@ -51,13 +52,25 @@ ICON_NOTICES = (
     "SetiUI.txt",
     "WeatherIcons.txt",
 )
+ICON_NOTICE_DIR = Path("licenses/nerd-fonts")
+LICENSE_PATHS = [Path("LICENSES.md"), *(ICON_NOTICE_DIR / name for name in ICON_NOTICES)]
+ARCHIVE_EXTRAS = [ROOT / "README.md", *(ROOT / path for path in LICENSE_PATHS)]
 
 
-def make_zip(path: Path, files: list[Path], extras: list[Path]) -> None:
+@dataclass(frozen=True)
+class VariantRelease:
+    ttfs: list[Path]
+    web_fonts: list[Path]
+    stylesheet: Path
+    css_rules: list[str]
+    archives: list[Path]
+
+
+def make_zip(path: Path, files: list[Path]) -> None:
     with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as archive:
         for file in files:
             archive.write(file, arcname=file.name)
-        for file in extras:
+        for file in ARCHIVE_EXTRAS:
             archive.write(file, arcname=file.relative_to(ROOT).as_posix())
 
 
@@ -103,6 +116,97 @@ def font_face(family: str, style_key: str, filename: str) -> str:
     )
 
 
+def variant_ttfs(stage2: Path, cfg: dict, variant: dict) -> dict[str, Path]:
+    return {style: stage2_font(stage2, cfg, variant, style) for style in STYLES}
+
+
+def inputs_ready(required: list[Path]) -> bool:
+    missing = [path for path in required if not path.is_file() or path.stat().st_size == 0]
+    for path in missing:
+        log(f"missing or empty input: {path}")
+    return not missing
+
+
+def stage_archive_pair(
+    staged: Path, stem: str, version: str, ttfs: list[Path], web_files: list[Path]
+) -> list[Path]:
+    desktop = staged / f"{stem}-{version}.zip"
+    web = staged / f"{stem}-web-{version}.zip"
+    make_zip(desktop, ttfs)
+    make_zip(web, web_files)
+    return [desktop, web]
+
+
+def stage_variant(
+    staged: Path, cfg: dict, variant: dict, *, ttfs_by_style: dict[str, Path], version: str
+) -> VariantRelease | None:
+    suffix = variant_compact_suffix(variant["suffix"])
+    css_family = variant_family(cfg, variant)
+    web_dir = staged / "web" / suffix
+    web_dir.mkdir(parents=True)
+
+    web_fonts = []
+    css_rules = []
+    for style, ttf in ttfs_by_style.items():
+        woff2 = web_dir / ttf.with_suffix(".woff2").name
+        try:
+            write_woff2(ttf, woff2)
+        except Exception as exc:
+            log(f"could not convert {ttf}: {exc}")
+            return None
+        web_fonts.append(woff2)
+        css_rules.append(font_face(css_family, style, woff2.name))
+
+    stylesheet = web_dir / "fonts.css"
+    stylesheet.write_text("\n".join(css_rules), encoding="utf-8")
+    ttfs = list(ttfs_by_style.values())
+    archive_stem = f"{cfg['family_name']}-{suffix}"
+    archives = stage_archive_pair(staged, archive_stem, version, ttfs, [*web_fonts, stylesheet])
+
+    for notice in LICENSE_PATHS:
+        dest = web_dir / notice
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        copyfile(ROOT / notice, dest)
+
+    return VariantRelease(
+        ttfs=ttfs,
+        web_fonts=web_fonts,
+        stylesheet=stylesheet,
+        css_rules=css_rules,
+        archives=archives,
+    )
+
+
+def stage_combined(
+    staged: Path, releases: list[VariantRelease], family: str, version: str
+) -> list[Path]:
+    stylesheet = staged / "fonts.css"
+    stylesheet.write_text(
+        "\n".join(rule for release in releases for rule in release.css_rules), encoding="utf-8"
+    )
+    ttfs = [ttf for release in releases for ttf in release.ttfs]
+    web_fonts = [font for release in releases for font in release.web_fonts]
+    return stage_archive_pair(staged, f"{family}-all", version, ttfs, [*web_fonts, stylesheet])
+
+
+def publish_web_files(staged: Path, out: Path, releases: list[VariantRelease]) -> None:
+    for release in releases:
+        web_dir = release.stylesheet.parent
+        notices = [web_dir / notice for notice in LICENSE_PATHS]
+        loose_files = [*release.web_fonts, release.stylesheet, *notices]
+        for file in loose_files:
+            dest = out / file.relative_to(staged)
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            file.replace(dest)
+
+
+def publish_archives(out: Path, archives: list[Path]) -> None:
+    for archive in archives:
+        path = out / archive.name
+        archive.replace(path)
+        log(f"wrote {path} ({path.stat().st_size:,} bytes)")
+
+
 def main() -> int:
     cfg = load_config()
     parser = argparse.ArgumentParser(description=__doc__)
@@ -112,87 +216,38 @@ def main() -> int:
     parser.add_argument("--version", help="Archive filename version (default: from config.json).")
     args = parser.parse_args()
 
-    family = cfg["family_name"]
     version = args.version or cfg["version"]
     if "/" in version or "\\" in version:
         parser.error("--version must not contain path separators")
 
-    selected = resolve_variants(cfg, args.variant)
-    if not selected:
+    variants = resolve_variants(cfg, args.variant)
+    if not variants:
         log("no configured variants to package")
         return 1
-    fonts = [
-        (variant, {style: stage2_font(args.stage2, cfg, variant, style) for style in STYLES})
-        for variant in selected
-    ]
-    notices = ROOT / "licenses" / "nerd-fonts"
-    license_files = [ROOT / "LICENSES.md", *(notices / name for name in ICON_NOTICES)]
-    extras = [ROOT / "README.md", *license_files]
-    required = [path for _, faces in fonts for path in faces.values()] + extras
-    missing = [path for path in required if not path.is_file() or path.stat().st_size == 0]
-    if missing:
-        for path in missing:
-            log(f"missing or empty input: {path}")
+    variant_faces = [variant_ttfs(args.stage2, cfg, variant) for variant in variants]
+    ttf_inputs = [ttf for ttfs_by_style in variant_faces for ttf in ttfs_by_style.values()]
+    if not inputs_ready([*ttf_inputs, *ARCHIVE_EXTRAS]):
         return 1
-
-    archive_names = []
-    loose_files = []
-    all_ttfs = []
-    all_woff2 = []
-    all_css = []
 
     args.out.mkdir(parents=True, exist_ok=True)
     # Do not publish any files until all conversions and archives have succeeded.
     with TemporaryDirectory(prefix=".package-", dir=args.out) as temp:
         staged = Path(temp)
+        releases = []
+        for variant, ttfs_by_style in zip(variants, variant_faces, strict=True):
+            release = stage_variant(
+                staged, cfg, variant, ttfs_by_style=ttfs_by_style, version=version
+            )
+            if release is None:
+                return 1
+            releases.append(release)
 
-        def archive(name: str, files: list[Path]) -> None:
-            make_zip(staged / name, files, extras)
-            archive_names.append(name)
-
-        for variant, faces in fonts:
-            suffix = variant_compact_suffix(variant["suffix"])
-            web = staged / "web" / suffix
-            web.mkdir(parents=True)
-            ttfs = list(faces.values())
-            web_fonts, css = [], []
-            for style, ttf in faces.items():
-                woff2 = web / ttf.with_suffix(".woff2").name
-                try:
-                    write_woff2(ttf, woff2)
-                except Exception as exc:
-                    log(f"could not convert {ttf}: {exc}")
-                    return 1
-                web_fonts.append(woff2)
-                css.append(font_face(variant_family(cfg, variant), style, woff2.name))
-            stylesheet = web / "fonts.css"
-            stylesheet.write_text("\n".join(css), encoding="utf-8")
-            archive(f"{family}-{suffix}-{version}.zip", ttfs)
-            archive(f"{family}-{suffix}-web-{version}.zip", [*web_fonts, stylesheet])
-            loose_files.extend([*web_fonts, stylesheet])
-            for notice in license_files:
-                dest = web / notice.relative_to(ROOT)
-                dest.parent.mkdir(parents=True, exist_ok=True)
-                copyfile(notice, dest)
-                loose_files.append(dest)
-            all_ttfs.extend(ttfs)
-            all_woff2.extend(web_fonts)
-            all_css.extend(css)
-
+        archives = [archive for release in releases for archive in release.archives]
         if args.variant == "all":
-            stylesheet = staged / "fonts.css"
-            stylesheet.write_text("\n".join(all_css), encoding="utf-8")
-            archive(f"{family}-all-{version}.zip", all_ttfs)
-            archive(f"{family}-all-web-{version}.zip", [*all_woff2, stylesheet])
+            archives.extend(stage_combined(staged, releases, cfg["family_name"], version))
 
-        for file in loose_files:
-            dest = args.out / file.relative_to(staged)
-            dest.parent.mkdir(parents=True, exist_ok=True)
-            file.replace(dest)
-        for name in archive_names:
-            path = args.out / name
-            (staged / name).replace(path)
-            log(f"wrote {path} ({path.stat().st_size:,} bytes)")
+        publish_web_files(staged, args.out, releases)
+        publish_archives(args.out, archives)
 
     log("Packaging complete.")
     return 0

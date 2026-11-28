@@ -4,10 +4,17 @@ on:
   push:
     branches: [main]
     tags: ["v*"]
+  pull_request:
+    branches: [main]
   workflow_dispatch:
 
 permissions:
   contents: read
+
+concurrency:
+  # Cancel stale branch and PR runs, but keep each tagged release run isolated.
+  group: ${{ github.workflow }}-${{ github.ref_type == 'tag' && github.run_id || github.ref }}
+  cancel-in-progress: ${{ github.ref_type != 'tag' }}
 
 defaults:
   run:
@@ -15,43 +22,66 @@ defaults:
 
 jobs:
   build:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      FONT_PATCHER_VERSION: v3.4.0
+      FONT_PATCHER_SHA256: a8f11e511ed7c69e96680858c06b50a643ea7752e26d5cd13dd5e5cc53ab1760
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
-      - name: Install uv
-        run: curl -LsSf https://astral.sh/uv/install.sh | sh
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: "0.13.10"
+          python-version: "3.14"
+          cache-dependency-glob: uv.lock
 
       - name: Check build tools
         run: |
           uv sync --locked
-          uv run --locked ruff check .
-          uv run --locked ruff format --check .
-          uv run --locked python -m unittest discover -s tests
+          uv run --no-sync ruff check .
+          uv run --no-sync ruff format --check .
+          uv run --no-sync python -m unittest discover -s tests
 
       - name: Install FontForge
-        run: sudo apt-get update && sudo apt-get install -y fontforge python3-fontforge
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends fontforge python3-fontforge
+
+      - name: Cache upstream archives
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            .cache/FiraCode-*.zip
+            .cache/IBMPlex-*.zip
+            .cache/FontPatcher-*.zip
+          key: font-sources-${{ hashFiles('config.json') }}-${{ env.FONT_PATCHER_SHA256 }}
 
       - name: Vendor the Nerd Fonts font-patcher
         run: |
-          mkdir -p tools
-          archive="$RUNNER_TEMP/FontPatcher.zip"
-          curl -fL -o "$archive" \
-            https://github.com/ryanoasis/nerd-fonts/releases/download/v3.4.0/FontPatcher.zip
-          echo "a8f11e511ed7c69e96680858c06b50a643ea7752e26d5cd13dd5e5cc53ab1760  $archive" | sha256sum -c -
+          mkdir -p .cache tools
+          archive=".cache/FontPatcher-${FONT_PATCHER_VERSION}.zip"
+          checksum="$FONT_PATCHER_SHA256  $archive"
+          if [[ ! -f "$archive" ]] || ! sha256sum -c - <<< "$checksum" >/dev/null 2>&1; then
+            curl --fail --location --retry 3 --max-time 90 --output "$archive" \
+              "https://github.com/ryanoasis/nerd-fonts/releases/download/${FONT_PATCHER_VERSION}/FontPatcher.zip"
+          fi
+          sha256sum -c - <<< "$checksum"
           unzip -q "$archive" -d tools/font-patcher
 
       - name: Fetch upstream sources
-        run: uv run --locked python scripts/fetch_sources.py
+        run: uv run --no-sync python scripts/fetch_sources.py
 
       - name: Stage 1 - merge metadata + graft ligatures
-        run: uv run --locked python scripts/build_firaplex.py
+        run: uv run --no-sync python scripts/build_firaplex.py
 
       - name: Stage 2 - patch Nerd Font icons into italics
-        run: uv run --locked python scripts/patch_italics.py
+        run: uv run --no-sync python scripts/patch_italics.py
 
       - name: Verify
-        run: uv run --locked python scripts/verify.py
+        run: uv run --no-sync python scripts/verify.py
 
       - name: Package TTF and WOFF2
         run: |
@@ -59,24 +89,28 @@ jobs:
           if [[ "$GITHUB_REF_TYPE" == tag ]]; then
             args+=(--version "${GITHUB_REF_NAME#v}")
           fi
-          uv run --locked python scripts/package.py "${args[@]}"
+          uv run --no-sync python scripts/package.py "${args[@]}"
 
       - name: Upload build artifacts
-        uses: actions/upload-artifact@v4
+        if: github.event_name != 'pull_request'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: firaplexcode-dist
           path: dist/*.zip
+          compression-level: 0 # The release files are already ZIP archives.
           if-no-files-found: error
+          overwrite: true
           retention-days: 14
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')
     needs: build
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: firaplexcode-dist
           path: dist

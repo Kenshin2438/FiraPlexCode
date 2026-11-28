@@ -13,82 +13,21 @@ from _common import (
     SOURCES_DIR,
     STAGE1_DIR,
     STYLES,
-    StyleSpec,
     firacode_filename,
-    is_fixed_pitch,
     load_config,
     make_logger,
     resolve_variants,
     save_font,
-    set_name_records,
     stage1_font,
     variant_ids,
 )
 from _ligatures import graft_ligatures
+from _metadata import set_face_metadata
 
 log = make_logger("build")
 
 TARGET_UPM = 1950
 TARGET_ADVANCE = 1200
-
-
-def set_face_metadata(
-    font: TTFont, cfg: dict, variant: dict, family: str, style: StyleSpec
-) -> None:
-    """Set the canonical RIBBI names and style fields at either build stage."""
-    version = cfg["version"]
-    vendor = cfg["vendor_id"]
-    ps_name = f"{family.replace(' ', '')}-{style.ps_subfamily}"
-    full_name = f"{family} {style.subfamily}"
-    set_name_records(
-        font,
-        {
-            0: cfg["copyright"],
-            1: family,
-            2: style.subfamily,
-            3: f"{version};{vendor};{ps_name}",
-            4: full_name,
-            5: f"Version {version}",
-            6: ps_name,
-            # Leave the upstream trademark notices (name ID 7) intact.
-            8: cfg["manufacturer"],
-            9: cfg["designer"],
-            11: cfg["project_url"],
-            13: (
-                "FiraCode and IBM Plex Mono are licensed under the SIL Open Font License 1.1. "
-                "Icons come from Nerd Fonts and retain their respective upstream licenses. "
-                "See LICENSES.md for notices."
-            ),
-            14: cfg["license_url"],
-            16: family,
-            17: style.subfamily,
-            18: "",  # FontForge can leave a competing Macintosh full name.
-        },
-    )
-
-    os2 = font["OS/2"]
-    os2.version = max(os2.version, 4)  # USE_TYPO_METRICS and WWS require version 4.
-    selection = (1 << 7) | (1 << 8)
-    if style.is_italic:
-        selection |= 1 << 0
-    if style.is_bold:
-        selection |= 1 << 5
-    if not (style.is_italic or style.is_bold):
-        selection |= 1 << 6
-    os2.fsSelection = selection
-    os2.usWeightClass = 700 if style.is_bold else 400
-    os2.usWidthClass = 5
-    os2.achVendID = vendor[:4].ljust(4)
-    fixed_pitch = is_fixed_pitch(variant, style)
-    os2.panose.bFamilyType = 2  # Latin text
-    os2.panose.bProportion = 9 if fixed_pitch else 0  # Monospaced or unspecified
-
-    head = font["head"]
-    head.fontRevision = float(version)
-    head.macStyle = int(style.is_bold) | (int(style.is_italic) << 1)
-    post = font["post"]
-    post.italicAngle = style.italic_angle
-    post.isFixedPitch = int(fixed_pitch)
 
 
 def normalize_italic_widths(font: TTFont) -> None:
