@@ -1,20 +1,17 @@
 # Quick preview
 
-Three ways to see FiraPlexCode rendered, in order of "least friction" first.
-
 ## 1. Local web preview (no install)
 
+Finish the [build and packaging steps](../README.md#build-locally) first. Then, from the repository root:
+
 ```bash
-# from the repo root, after `uv run python scripts/build_firaplex.py`
-# and `uv run python scripts/patch_italics.py --variant all`
-python -m http.server 8000
+uv run --locked python -m http.server 8000
 # then open http://localhost:8000/preview/ in a browser
 ```
 
-The page loads the three variants directly from `build/stage2/` via
-`@font-face` and renders code samples + ligatures + Nerd Font icon
-glyphs. You can toggle family / size / ligatures live. Nothing is
-installed system-wide; closing the tab releases the fonts.
+The page loads the release WOFF2s from `dist/web/` using their generated CSS.
+Switch the family or size, or toggle ligatures. If the selected family is
+missing a face, the page reports it rather than silently relying on fallback.
 
 ## 2. Try in your terminal / editor without permanent install
 
@@ -32,7 +29,7 @@ fc-list | grep -i firaplex
 ```
 
 Then in your terminal/editor set the font to **FiraPlexCode Nerd Font Mono**
-(or NerdFont / NerdFontPropo for the other variants).
+   (or **FiraPlexCode Nerd Font** / **FiraPlexCode Nerd Font Propo**).
 
 To remove later: `rm -rf ~/.local/share/fonts/FiraPlexCode && fc-cache -f`.
 

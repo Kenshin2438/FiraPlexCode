@@ -1,18 +1,9 @@
 #!/usr/bin/env python3
-"""Sanity-check produced TTFs.
+"""Verify every expected Stage 2 face for the selected Nerd Font variant(s).
 
-Walks ``build/stage2/`` (or a provided directory) and verifies for every TTF:
-    * File opens with fontTools without errors.
-    * name table has nameID 1, 4, 6, 16, 17 populated for (3,1,0x409).
-    * Family name matches expected pattern ``FiraPlexCode <suffix>``.
-    * fsSelection / macStyle / italicAngle bits agree with style.
-    * Ligature machinery is present in ALL four styles (GSUB ``calt`` feature
-      plus FiraCode's signature ligature glyphs) - the italic styles get theirs
-      grafted in Stage 1, and this check guards against Stage 2's FontForge
-      pass dropping them.
-
-Exit code 0 on success, 1 on any failure (details printed to stderr). Used as
-a CI gate after Stage 2 so a corrupted build cannot reach packaging.
+Checks canonical names, style metadata, UPM, icon coverage and FiraCode's
+contextual ligatures. With the dev dependency uharfbuzz installed, also checks
+that representative operators actually shape with default OpenType features.
 """
 
 from __future__ import annotations
@@ -24,133 +15,155 @@ from pathlib import Path
 from fontTools.ttLib import TTFont
 
 from _common import (
-    ROOT,
     STAGE2_DIR,
-    get_name,
+    STYLES,
+    is_fixed_pitch,
     load_config,
     make_logger,
-    style_from_psname,
+    resolve_variants,
+    stage2_font,
+    variant_family,
+    variant_ids,
 )
+
+try:
+    import uharfbuzz as hb
+except ImportError:
+    hb = None
 
 log = make_logger("verify")
 
-# Signature glyphs of FiraCode's calt ligature machinery. Present in the
-# upstream Regular/Bold and grafted into the italic styles by Stage 1.
-LIGATURE_MARKER_GLYPHS = ("hyphen_hyphen.liga", "equal_equal.liga")
+TARGET_UPM = 1950
+# Nerd Fonts' Custom C icon (BMP) and Material Design vector-square (Plane 15).
+REQUIRED_ICONS = (0xE61E, 0xF0001)
+LIGATURE_MARKERS = {"--": "hyphen_hyphen.liga", "==": "equal_equal.liga"}
 
 
-def verify_ligatures(font, errors: list[str]) -> None:
-    """Check that the GSUB ``calt`` ligature machinery survived the pipeline."""
+def verify_ligatures(font: TTFont, path: Path, errors: list[str]) -> None:
     if "GSUB" not in font:
         errors.append("missing GSUB table - ligatures cannot work")
         return
     gsub = font["GSUB"].table
-    calt = [fr for fr in gsub.FeatureList.FeatureRecord if fr.FeatureTag == "calt"]
-    if not calt:
-        errors.append("GSUB has no 'calt' feature - ligatures cannot work")
-        return
-    if not any(fr.Feature.LookupListIndex for fr in calt):
-        errors.append("'calt' feature has no lookups")
-    glyph_names = set(font.getGlyphOrder())
-    missing = [g for g in LIGATURE_MARKER_GLYPHS if g not in glyph_names]
+    features = gsub.FeatureList.FeatureRecord if gsub.FeatureList else []
+    lookups = [
+        index
+        for record in features
+        if record.FeatureTag == "calt"
+        for index in record.Feature.LookupListIndex
+    ]
+    lookup_count = len(gsub.LookupList.Lookup) if gsub.LookupList else 0
+    if not lookups or any(not 0 <= index < lookup_count for index in lookups):
+        errors.append("GSUB 'calt' feature missing valid lookups")
+    missing = set(LIGATURE_MARKERS.values()) - set(font.getGlyphOrder())
     if missing:
-        errors.append(f"missing ligature glyphs: {', '.join(missing)}")
+        errors.append(f"missing ligature glyphs: {', '.join(sorted(missing))}")
+    if hb is None or not lookups or missing:
+        return
+
+    hb_font = hb.Font(hb.Face(path.read_bytes()))
+
+    def shape(text: str, features: dict[str, bool]) -> set[int]:
+        # Include Latin letters so HarfBuzz shapes the operator in a text run.
+        buffer = hb.Buffer()
+        buffer.add_str(f"a {text} b")
+        buffer.guess_segment_properties()
+        hb.shape(hb_font, buffer, features)
+        return {info.codepoint for info in buffer.glyph_infos}
+
+    for text, marker in LIGATURE_MARKERS.items():
+        gid = font.getGlyphID(marker)
+        if gid not in shape(text, {}) or gid in shape(text, {"calt": False}):
+            errors.append(f"HarfBuzz did not shape {text!r} to {marker!r} only with default calt")
 
 
-def verify_one(ttf: Path, expected_family_prefix: str) -> list[str]:
-    """Return a list of human-readable error strings for one TTF.
-
-    Returning a list (rather than raising) lets the caller report every
-    failing file in a single run, which is far more useful in CI than
-    aborting on the first problem.
-    """
+def verify_one(path: Path, family: str, style_key: str, fixed_pitch: bool) -> list[str]:
+    """Return all detected problems in one expected TTF face."""
     errors: list[str] = []
+    style = STYLES[style_key]
+
+    def expect(label: str, actual, expected) -> None:
+        if actual != expected:
+            errors.append(f"{label}={actual!r}, expected {expected!r}")
+
     try:
-        font = TTFont(str(ttf))
-    except Exception as e:
-        return [f"failed to open: {e}"]
+        with TTFont(path) as font:
+            expect("container flavor", font.flavor, None)
+            if "glyf" not in font or "loca" not in font:
+                errors.append("missing TrueType outline tables")
+            names = {
+                1: family,
+                2: style.subfamily,
+                4: f"{family} {style.subfamily}",
+                6: f"{family.replace(' ', '')}-{style.ps_subfamily}",
+                16: family,
+                17: style.subfamily,
+            }
+            for name_id, value in names.items():
+                record = font["name"].getName(name_id, 3, 1, 0x409)
+                expect(f"Windows name[{name_id}]", record.toUnicode() if record else None, value)
 
-    family = get_name(font, 1)
-    full = get_name(font, 4)
-    psname = get_name(font, 6)
-    typo_family = get_name(font, 16)
-    typo_subfamily = get_name(font, 17)
+            os2, head, post = font["OS/2"], font["head"], font["post"]
+            expect("OS/2.usWeightClass", os2.usWeightClass, 700 if style.is_bold else 400)
+            expect("head.unitsPerEm", head.unitsPerEm, TARGET_UPM)
+            expect("post.italicAngle", post.italicAngle, style.italic_angle)
+            expect("post.isFixedPitch", bool(post.isFixedPitch), fixed_pitch)
+            for bit, label, expected in (
+                (0, "italic", style.is_italic),
+                (5, "bold", style.is_bold),
+                (6, "regular", not (style.is_bold or style.is_italic)),
+                (9, "oblique", False),
+            ):
+                expect(f"OS/2.fsSelection {label}", bool(os2.fsSelection & (1 << bit)), expected)
+            expect("head.macStyle bold", bool(head.macStyle & 1), style.is_bold)
+            expect("head.macStyle italic", bool(head.macStyle & 2), style.is_italic)
 
-    if not family or not family.startswith(expected_family_prefix):
-        errors.append(f"name[1] family={family!r} does not start with {expected_family_prefix!r}")
-    for nid, val, label in [
-        (4, full, "full name"),
-        (6, psname, "ps name"),
-        (16, typo_family, "typo family"),
-        (17, typo_subfamily, "typo subfamily"),
-    ]:
-        if not val:
-            errors.append(f"missing name[{nid}] ({label})")
-
-    if psname:
-        is_bold, is_italic = style_from_psname(psname.split("-", 1)[-1])
-        os2 = font["OS/2"]
-        head = font["head"]
-        post = font["post"]
-
-        fs = os2.fsSelection
-        ms = head.macStyle
-
-        if is_italic and not (fs & (1 << 0)):
-            errors.append(f"fsSelection italic bit not set ({fs:#06b})")
-        if is_bold and not (fs & (1 << 5)):
-            errors.append(f"fsSelection bold bit not set ({fs:#06b})")
-        if not is_italic and not is_bold and not (fs & (1 << 6)):
-            errors.append("fsSelection regular bit not set for upright")
-
-        if is_italic and not (ms & (1 << 1)):
-            errors.append(f"macStyle italic bit not set ({ms:#06b})")
-        if is_bold and not (ms & (1 << 0)):
-            errors.append(f"macStyle bold bit not set ({ms:#06b})")
-
-        if is_italic and post.italicAngle == 0:
-            errors.append("post.italicAngle == 0 for italic style")
-        if not is_italic and post.italicAngle != 0:
-            errors.append(f"post.italicAngle == {post.italicAngle} for upright")
-
-    verify_ligatures(font, errors)
-
+            cmap = font.getBestCmap() or {}
+            for codepoint in REQUIRED_ICONS:
+                if cmap.get(codepoint, ".notdef") == ".notdef":
+                    errors.append(f"missing Nerd Fonts icon U+{codepoint:04X}")
+            verify_ligatures(font, path, errors)
+    except Exception as exc:
+        errors.append(f"could not verify font: {exc}")
     return errors
 
 
 def main() -> int:
+    cfg = load_config()
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument(
-        "--dir",
-        default=str(STAGE2_DIR),
-        help="Directory tree of TTFs to verify.",
-    )
+    parser.add_argument("--variant", choices=[*variant_ids(cfg), "all"], default="all")
+    parser.add_argument("--dir", type=Path, default=STAGE2_DIR, help="Stage 2 TTF directory.")
     args = parser.parse_args()
 
-    cfg = load_config()
-    family = cfg["family_name"]
-
-    target = Path(args.dir).resolve()
-    ttfs = sorted(target.rglob("*.ttf"))
-    if not ttfs:
-        log(f"no TTFs found under {target}")
+    selected = resolve_variants(cfg, args.variant)
+    if not selected:
+        log("no configured variants to verify")
         return 1
+    if hb is None:
+        log("uharfbuzz not installed; skipping the shaping check (install dev dependencies)")
 
-    n_fail = 0
-    for ttf in ttfs:
-        errs = verify_one(ttf, family)
-        if errs:
-            n_fail += 1
-            log(f"FAIL  {ttf.relative_to(ROOT)}")
-            for e in errs:
-                log(f"        - {e}")
-        else:
-            log(f"ok    {ttf.relative_to(ROOT)}")
+    failed = 0
+    for variant in selected:
+        for style_key, style in STYLES.items():
+            path = stage2_font(args.dir, cfg, variant, style_key)
+            if not path.is_file() or path.stat().st_size == 0:
+                errors = ["missing or empty expected TTF"]
+            else:
+                errors = verify_one(
+                    path, variant_family(cfg, variant), style_key, is_fixed_pitch(variant, style)
+                )
+            if errors:
+                failed += 1
+                log(f"FAIL  {path}")
+                for error in errors:
+                    log(f"        - {error}")
+            else:
+                log(f"ok    {path}")
 
-    if n_fail:
-        log(f"{n_fail} of {len(ttfs)} TTFs failed verification")
+    count = len(selected) * len(STYLES)
+    if failed:
+        log(f"{failed} of {count} expected TTFs failed verification")
         return 1
-    log(f"all {len(ttfs)} TTFs passed verification")
+    log(f"all {count} TTFs passed verification")
     return 0
 
 

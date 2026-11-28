@@ -10,13 +10,12 @@ authors = [
 ]
 dependencies = [
     "fonttools>=4.50.0",
-    "brotli>=1.1.0",
-    "requests>=2.31.0",
+    "brotli>=1.1.0", # WOFF2 compression
 ]
 
 [project.urls]
-Homepage = "https://github.com/USER/FiraPlexCode"
-Issues   = "https://github.com/USER/FiraPlexCode/issues"
+Homepage = "https://github.com/Kenshin2438/FiraPlexCode"
+Issues = "https://github.com/Kenshin2438/FiraPlexCode/issues"
 
 # This project is not a redistributable Python package; uv treats it as a
 # workspace whose only purpose is to pin the build-tool environment.
@@ -31,18 +30,10 @@ dev = [
     "uharfbuzz>=0.56.1",
 ]
 
-# ---------------------------------------------------------------------------
-# ruff: format + lint configuration.
-#
-# Run with:
-#   uv run ruff format scripts/   # format
-#   uv run ruff check  scripts/   # lint
-#   uv run ruff check --fix scripts/   # auto-fix safe issues
-# ---------------------------------------------------------------------------
 [tool.ruff]
 line-length = 100
 target-version = "py310"
-src = ["scripts"]
+src = ["scripts", "tests"]
 
 [tool.ruff.lint]
 # Curated rule set: pyflakes (F), pycodestyle (E/W), isort (I), pyupgrade (UP),
@@ -55,10 +46,6 @@ ignore = [
     "N806",  # variable names like UPM, PPEM are conventional in font code
     "SIM102",  # nested ifs are clearer than chained `and` in style logic
 ]
-
-[tool.ruff.lint.per-file-ignores]
-# Helpers that intentionally re-export logging primitives.
-"scripts/_common.py" = ["F401"]
 
 [tool.ruff.format]
 quote-style = "double"

@@ -1,27 +1,10 @@
 #!/usr/bin/env python3
-"""Render the README showcase image (``docs/images/firaplexcode-sample.png``).
-
-Pillow alone cannot shape OpenType ligatures (no bundled HarfBuzz/raqm), so
-rendering is a two-step dance:
-
-1. ``uharfbuzz`` shapes each text segment with ``calt`` enabled and reports
-   glyph IDs + pen advances.
-2. Pillow rasterises the glyphs one by one. Because ligature glyphs
-   (``equal_start.seq`` and friends) have no Unicode codepoint, we first build
-   an in-memory copy of each style whose cmap additionally maps every glyph ID
-   to a Plane-14 PUA codepoint; a shaped glyph ID then becomes "draw this PUA
-   character at this pen position".
-
-Font files are taken from ``build/stage2/NerdFont`` when present (icons
-patched into italics), falling back to ``build/stage1/standard`` so the image
-can be produced without FontForge.
-"""
+"""Shape a code sample with HarfBuzz and render it with Pillow."""
 
 from __future__ import annotations
 
 import argparse
 import io
-import sys
 from pathlib import Path
 
 import uharfbuzz as hb
@@ -29,17 +12,23 @@ from fontTools.ttLib import TTFont
 from fontTools.ttLib.tables._c_m_a_p import CmapSubtable
 from PIL import Image, ImageDraw, ImageFont
 
-from _common import ROOT, STAGE1_DIR, STAGE2_DIR, load_config, make_logger, variant_compact_suffix
+from _common import (
+    ROOT,
+    STAGE1_DIR,
+    STAGE2_DIR,
+    STYLES,
+    load_config,
+    make_logger,
+    stage1_font,
+    stage2_font,
+)
 
 log = make_logger("image")
 
 SCALE = 2  # render at 2x for retina displays
 FONT_SIZE = 20 * SCALE
-LINE_HEIGHT_UNITS = 2400  # hhea ascent 1800 + descent 600 (aligned in Stage 1)
-
-# Plane-14 PUA base for the gid -> codepoint remap. Plane 14 keeps us clear of
-# the real Nerd Font icon ranges in planes 0/15.
-PUA_BASE = 0xE0000
+# Keep synthetic glyph IDs out of the Nerd Font icon ranges in planes 0 and 15.
+PUA_BASE = 0x100000
 
 BG = "#0d1117"
 BORDER = "#30363d"
@@ -99,63 +88,33 @@ LINES: list[list[tuple[str, str, str]]] = [
     [(" ".join(chr(c) for c in ICON_ROW), "Regular", "string")],
 ]
 
-STYLE_FILES = {
-    "Regular": "{base}-Regular.ttf",
-    "Bold": "{base}-Bold.ttf",
-    "Italic": "{base}-Italic.ttf",
-    "BoldItalic": "{base}-BoldItalic.ttf",
-}
-
 
 def find_fonts() -> dict[str, Path]:
-    """Locate the four style TTFs, preferring Stage 2 output over Stage 1.
-
-    Directory and file names are derived from config.json (standard variant)
-    via the same ``variant_compact_suffix`` convention the build stages use.
-    """
     cfg = load_config()
-    family_compact = cfg["family_name"].replace(" ", "")
     standard = next(v for v in cfg["variants"] if v["id"] == "standard")
-    suffix_compact = variant_compact_suffix(standard["suffix"])
-    candidates = [
-        (STAGE2_DIR / suffix_compact, family_compact + suffix_compact),
-        (STAGE1_DIR / "standard", family_compact),
-    ]
-    for directory, base in candidates:
-        fonts = {style: directory / STYLE_FILES[style].format(base=base) for style in STYLE_FILES}
+    for root, font_path in ((STAGE2_DIR, stage2_font), (STAGE1_DIR, stage1_font)):
+        fonts = {style: font_path(root, cfg, standard, style) for style in STYLES}
         if all(p.is_file() for p in fonts.values()):
             return fonts
-    searched = ", ".join(str(d) for d, _ in candidates)
-    raise FileNotFoundError(f"no complete 4-style set found under: {searched}. Run Stage 1 first.")
+    raise FileNotFoundError("No complete set of Standard fonts found. Run build_firaplex.py first.")
 
 
 def remap_glyphs_to_pua(font_path: Path) -> bytes:
-    """Return the font's bytes with an added cmap: U+E0000+gid -> each glyph.
-
-    Ligature glyphs have no codepoint of their own; this remap lets Pillow
-    draw any glyph ID as a plain character after HarfBuzz shaping.
-    """
-    font = TTFont(str(font_path))
-    subtable = next(
-        (t for t in font["cmap"].tables if (t.platformID, t.platEncID, t.language) == (3, 10, 0)),
-        None,
-    )
-    if subtable is None:
-        # The Plex-derived italics ship BMP-only subtables; a fresh (3,10)
-        # subtable must carry the FULL existing repertoire, not just the
-        # remap - HarfBuzz/FreeType prefer (3,10) over (3,1), so anything
-        # missing here becomes .notdef.
-        subtable = CmapSubtable.newSubtable(12)
-        subtable.platformID = 3
-        subtable.platEncID = 10
-        subtable.language = 0
-        subtable.cmap = dict(font.getBestCmap())
-        font["cmap"].tables.append(subtable)
-    subtable.ensureDecompiled()
-    subtable.cmap.update({PUA_BASE + gid: name for gid, name in enumerate(font.getGlyphOrder())})
-    buf = io.BytesIO()
-    font.save(buf)
-    return buf.getvalue()
+    """Expose unencoded ligatures to Pillow without changing the source font."""
+    with TTFont(font_path, recalcTimestamp=False) as font, io.BytesIO() as buf:
+        cmap = font["cmap"]
+        subtable = cmap.getcmap(3, 10)
+        if subtable is None:
+            # A full Unicode cmap takes precedence over BMP-only records.
+            subtable = CmapSubtable.newSubtable(12)
+            subtable.platformID, subtable.platEncID, subtable.language = 3, 10, 0
+            subtable.cmap = dict(font.getBestCmap())
+            cmap.tables.append(subtable)
+        subtable.cmap.update(
+            {PUA_BASE + gid: name for gid, name in enumerate(font.getGlyphOrder())}
+        )
+        font.save(buf)
+        return buf.getvalue()
 
 
 class StyleRenderer:
@@ -182,7 +141,7 @@ class StyleRenderer:
         for info, pos in zip(buf.glyph_infos, buf.glyph_positions, strict=True):
             ch = chr(PUA_BASE + info.codepoint)
             draw.text(
-                (x + self.units_to_px(pos.x_offset), top + self.units_to_px(pos.y_offset)),
+                (x + self.units_to_px(pos.x_offset), top - self.units_to_px(pos.y_offset)),
                 ch,
                 font=self.pil_font,
                 fill=fill,
@@ -194,8 +153,12 @@ class StyleRenderer:
 
 def render(fonts: dict[str, Path], out_path: Path) -> None:
     renderers = {style: StyleRenderer(p) for style, p in fonts.items()}
-    cell_px = renderers["Regular"].units_to_px(1200)
-    line_px = renderers["Regular"].units_to_px(LINE_HEIGHT_UNITS)
+    with TTFont(fonts["Regular"]) as font:
+        advance, _ = font["hmtx"][font.getBestCmap()[ord("a")]]
+        hhea = font["hhea"]
+        line_height = hhea.ascent - hhea.descent + hhea.lineGap
+    cell_px = renderers["Regular"].units_to_px(advance)
+    line_px = renderers["Regular"].units_to_px(line_height)
 
     pad_x = 24 * SCALE
     pad_y = 16 * SCALE
@@ -226,23 +189,24 @@ def render(fonts: dict[str, Path], out_path: Path) -> None:
 
     out_path.parent.mkdir(parents=True, exist_ok=True)
     img.save(out_path)
-    log(f"-> {out_path.relative_to(ROOT)} ({width}x{height})")
+    log(f"-> {out_path} ({width}x{height})")
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--out",
-        default=str(ROOT / "docs" / "images" / "firaplexcode-sample.png"),
+        type=Path,
+        default=ROOT / "docs" / "images" / "firaplexcode-sample.png",
         help="Output PNG path.",
     )
     args = parser.parse_args()
 
     fonts = find_fonts()
-    log(f"using fonts from {fonts['Regular'].parent.relative_to(ROOT)}")
-    render(fonts, Path(args.out))
+    log(f"using fonts from {fonts['Regular'].parent}")
+    render(fonts, args.out)
     return 0
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    raise SystemExit(main())

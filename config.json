@@ -4,13 +4,15 @@
   "vendor_id": "FPLX",
   "manufacturer": "FiraPlexCode contributors",
   "designer": "Nikita Prokopov (FiraCode), IBM (Plex Mono), Ryan L McIntyre (Nerd Fonts)",
-  "license_url": "https://github.com/USER/FiraPlexCode",
-  "copyright": "FiraCode (C) The Fira Code Project Authors, OFL-1.1. IBM Plex Mono (C) IBM Corp., OFL-1.1. Nerd Fonts (C) Ryan L McIntyre, MIT.",
-  "trademark": "",
+  "project_url": "https://github.com/Kenshin2438/FiraPlexCode",
+  "license_url": "https://openfontlicense.org/open-font-license-official-text/",
+  "copyright": "Fira Code (c) 2014 The Fira Code Project Authors; IBM Plex Mono (c) 2017 IBM Corp.; Nerd Fonts (c) 2014 Ryan L McIntyre and icon contributors.",
   "sources": {
     "firacode_nerd_version": "v3.4.0",
+    "firacode_nerd_sha256": "7cc4ffd8f7a1fc914cdab7b149808298165ff7a7f40e40d82dea9ebe41e8ca0b",
     "firacode_nerd_url_template": "https://github.com/ryanoasis/nerd-fonts/releases/download/{version}/FiraCode.zip",
     "ibm_plex_version": "v1.1.0",
+    "ibm_plex_sha256": "2e494a46005170e775197a05c0217781425ecf34073caf93cdb953fff9584df7",
     "ibm_plex_url_template": "https://github.com/IBM/plex/releases/download/{version}/TrueType.zip",
     "ibm_plex_archive_path": "TrueType/IBM-Plex-Mono"
   },

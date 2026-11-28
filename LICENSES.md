@@ -1,16 +1,21 @@
 # Licenses
 
-FiraPlexCode is distributed as a derivative work of three upstream projects.
-The build scripts in this repository are MIT-licensed; the produced font
-files are governed by the upstream licenses listed below. **All three apply
-simultaneously** to any distributed font binary.
+The build scripts are MIT-licensed. The generated TTF and WOFF2 fonts are
+distributed under the SIL Open Font License 1.1. They incorporate glyphs
+from Nerd Fonts; see [icon attribution and notices](licenses/nerd-fonts/Attribution.md)
+for the licenses of those components. Keep these notices alongside the fonts
+when redistributing them, including when self-hosting the webfonts.
 
 ---
 
-## 1. SIL Open Font License, Version 1.1 (FiraCode and IBM Plex Mono)
+## 1. SIL Open Font License, Version 1.1
 
 Copyright (c) 2014, The Fira Code Project Authors (https://github.com/tonsky/FiraCode)
-Copyright (c) 2017, IBM Corp. (https://github.com/IBM/plex)
+Copyright (c) 2017, IBM Corp. (https://github.com/IBM/plex), with Reserved Font Name "Plex"
+Copyright (c) 2014, Ryan L McIntyre (https://ryanlmcintyre.com)
+
+Fira Mono is a trademark of The Mozilla Corporation. IBM Plex™ is a
+trademark of IBM Corp, registered in many jurisdictions worldwide.
 
 This Font Software is licensed under the SIL Open Font License, Version 1.1.
 This license is available with a FAQ at: https://openfontlicense.org
@@ -98,7 +103,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
 
 ---
 
-## 2. MIT License (Nerd Fonts patches and FiraPlexCode build scripts)
+## 2. MIT License (Nerd Fonts patcher and FiraPlexCode build scripts)
 
 Copyright (c) 2014, Ryan L McIntyre (https://ryanlmcintyre.com)
 Copyright (c) 2026, FiraPlexCode contributors
