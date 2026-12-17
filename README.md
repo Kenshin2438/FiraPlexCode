@@ -1,37 +1,42 @@
 # FiraPlexCode
 
-FiraPlexCode combines Fira Code Nerd Font with IBM Plex Mono italics. All four styles have programming ligatures and Nerd Font icons.
+Fira Code with IBM Plex Mono italics. All four styles include programming ligatures and Nerd Font icons.
+
+**[Download fonts][Releases]** · [Editor settings](preview/README.md#desktop-setup) · [Build locally](#build-locally)
 
 ![FiraPlexCode sample](docs/images/firaplexcode-sample.png)
 
-| Font family | Use |
-| --- | --- |
-| `FiraPlexCode Nerd Font` | Editors; icons can extend beyond one cell |
-| `FiraPlexCode Nerd Font Mono` | Terminals; icons fit in one cell |
-| `FiraPlexCode Nerd Font Propo` | Proportional upright icons; italic icons stay single-cell |
+| Variant | Font family | Icon spacing |
+| --- | --- | --- |
+| `standard` | `FiraPlexCode Nerd Font` | May exceed one cell (editors) |
+| `mono` | `FiraPlexCode Nerd Font Mono` | Always one cell (terminals) |
+| `propo` | `FiraPlexCode Nerd Font Propo` | Proportional upright, single-cell italic |
 
 ## Desktop
 
-Download a desktop ZIP from [Releases], install its four TTFs, and select the family in your editor or terminal. See [installation and editor settings](preview/README.md#desktop-setup).
+Install the four TTFs for your variant, then select the family in your editor or terminal.
 
 ## Web
 
-Get a `*-web-<version>.zip` from [Releases] or [build it locally](#build-locally). Serve `fonts.css` and its WOFF2 files from the same directory, with `LICENSES.md` and `licenses/` alongside them. For the Mono package:
+Serve the contents of `*-web-<version>.zip`, including licenses, at `/fonts/firaplexcode/`. For Mono:
 
 ```html
 <link rel="stylesheet" href="/fonts/firaplexcode/fonts.css">
 <style>
-  pre, code {
-    font-family: "FiraPlexCode Nerd Font Mono", ui-monospace, monospace;
-  }
+  pre, code { font-family: "FiraPlexCode Nerd Font Mono", ui-monospace, monospace; }
 </style>
 ```
 
-The WOFF2 files are not subsetted: they include the same glyphs and ligatures as the TTFs. If you serve them from another origin, configure CORS on the font host.
+WOFF2 files retain all glyphs and ligatures. Enable CORS for cross-origin hosting.
 
 ## Build locally
 
-Install [uv](https://docs.astral.sh/uv/) and FontForge with Python bindings: `brew install fontforge` (macOS) or `sudo apt install fontforge python3-fontforge` (Debian/Ubuntu). From the repository root:
+Install [uv](https://docs.astral.sh/uv/) and FontForge with Python bindings:
+
+- macOS: `brew install fontforge`
+- Debian/Ubuntu: `sudo apt install fontforge python3-fontforge`
+
+From the repository root:
 
 ```bash
 uv sync --locked
@@ -47,13 +52,11 @@ uv run --locked python scripts/verify.py
 uv run --locked python scripts/package.py
 ```
 
-- **Outputs:** `dist/` contains per-variant desktop and web ZIPs, plus combined ZIPs when building all variants. Ready-to-serve files are in `dist/web/<SuffixCompact>/`.
-- **Single variant:** Append `--variant standard`, `--variant mono`, or `--variant propo` to each command after `fetch_sources.py`.
-- **Downloads:** Source archives are checked against `config.json`. If GitHub is unreachable for `fetch_sources.py`, set `GH_MIRROR` to a trusted mirror; hashes are still checked for pinned versions.
+- **Output:** ZIPs in `dist/` and [web preview](preview/README.md#web-preview) files in `dist/web/`. Building all variants also produces combined ZIPs.
+- **One variant:** Add `--variant mono` (or `standard`, `propo`) to the last four commands.
+- **Mirror:** `fetch_sources.py` honors `GH_MIRROR` and checks pinned hashes in `config.json`. The FontPatcher download is separate.
 
 ## Development
-
-See [local preview](preview/README.md#web-preview) to try the packaged WOFF2. GitHub Actions builds and verifies the fonts; `v*` tags publish the ZIPs to [Releases].
 
 ```bash
 uv run --locked ruff check .
@@ -61,10 +64,10 @@ uv run --locked ruff format --check .
 uv run --locked python -m unittest discover -s tests
 ```
 
-To regenerate the sample image after building, run `uv run --locked python scripts/render_sample_image.py`.
+Refresh the sample after building: `uv run --locked python scripts/render_sample_image.py`.
 
 ## Licenses
 
-The build scripts are MIT-licensed. The generated fonts are distributed under SIL OFL 1.1 with notices for their upstream icon sets; see [LICENSES.md](LICENSES.md).
+Build scripts: MIT. Fonts: SIL OFL 1.1. See [LICENSES.md](LICENSES.md) for icon licenses and attribution.
 
 [Releases]: https://github.com/Kenshin2438/FiraPlexCode/releases

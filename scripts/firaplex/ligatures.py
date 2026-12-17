@@ -11,7 +11,11 @@ from fontTools.ttLib.tables import otTables
 
 
 def graft_ligatures(target: TTFont, donor_path: Path) -> tuple[int, int]:
-    """Copy calt and its dependencies after the target has been scaled to donor UPM."""
+    """Graft FiraCode's contextual alternates (calt) into the target in place.
+
+    Both fonts must use the same units per em: glyphs and advances are copied
+    without scaling. Return the counts of added glyphs and lookups, in that order.
+    """
     with TTFont(donor_path) as donor:
         donor_gsub = donor["GSUB"].table
         donor_lookups = donor_gsub.LookupList.Lookup
@@ -25,10 +29,11 @@ def graft_ligatures(target: TTFont, donor_path: Path) -> tuple[int, int]:
         copied_lookups = {index: copy.deepcopy(donor_lookups[index]) for index in lookup_indices}
         glyph_count = _copy_referenced_glyphs(target, donor, copied_lookups.values())
 
-    # Coverage sorting needs the new glyph IDs, not the cached map from before the graft.
+    # Coverage tables must follow the target's glyph IDs, including those just added.
     glyph_ids = target.getReverseGlyphMap(rebuild=True)
     target_gsub = target["GSUB"].table
     lookup_index_map = _append_lookups(target_gsub.LookupList, copied_lookups, glyph_ids)
+    # Register only the original entry points. Nested lookups need their calling context.
     _register_calt_feature(
         target_gsub, [lookup_index_map[index] for index in sorted(calt_lookup_indices)]
     )
@@ -47,7 +52,7 @@ def _donor_lookup_closure(
         closure.add(index)
         pending.extend(record.LookupListIndex for record in _subst_lookup_records(lookups[index]))
 
-    # Keep donor lookup order, not the order in which contextual rules reference lookups.
+    # Traversal order can differ from the order in which the donor applies lookups.
     return sorted(closure)
 
 
@@ -63,7 +68,7 @@ def _copy_referenced_glyphs(
         if isinstance(value, str) and value in donor_only_glyphs
     }
 
-    # Keep Plex outlines for shared names; donor order determines the new glyph IDs.
+    # Shared glyphs keep their Plex outlines. Add the rest in donor order for stable IDs.
     target_glyf, donor_glyf = target["glyf"], donor["glyf"]
     target_hmtx, donor_hmtx = target["hmtx"], donor["hmtx"]
     for glyph_name in donor_glyph_order:
@@ -78,7 +83,7 @@ def _append_lookups(
     copied_lookups: dict[int, otTables.Lookup],
     glyph_ids: dict[str, int],
 ) -> dict[int, int]:
-    # Append after Plex's lookups so the existing rules keep their lookup indices.
+    # Appending leaves Plex's indices intact. Only references inside the copies need remapping.
     lookup_index_map = {
         donor_index: target_index
         for target_index, donor_index in enumerate(copied_lookups, start=len(lookup_list.Lookup))
@@ -150,7 +155,7 @@ def _sort_coverages(lookup: otTables.Lookup, glyph_id: Callable[[str], int]) -> 
         raise ValueError(f"Unexpected FiraCode calt lookup type: {lookup.LookupType}")
     for subtable in lookup.SubTable:
         if subtable.Format == 1:
-            # Format 1 rule sets must follow the matching coverage glyphs.
+            # Coverage and rule sets share an index. Sorting glyphs alone changes the rules.
             pairs = sorted(
                 zip(subtable.Coverage.glyphs, subtable.ChainSubRuleSet, strict=True),
                 key=lambda pair: glyph_id(pair[0]),

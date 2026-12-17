@@ -8,10 +8,37 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 
-from fetch_sources import extract_faces, fetch_archive  # noqa: E402
+from fetch_sources import extract_faces, fetch_archive, main  # noqa: E402
+from firaplex.model import BuildConfig  # noqa: E402
 
 
 class SourceArchiveTests(unittest.TestCase):
+    @patch("sys.argv", ["fetch_sources.py", "--plex-version", "other"])
+    @patch("fetch_sources.fetch_archive")
+    @patch("fetch_sources.BuildConfig.load")
+    def test_empty_variant_list_stops_before_downloading(self, load, fetch):
+        load.return_value.variants = ()
+        self.assertEqual(main(), 1)
+        fetch.assert_not_called()
+
+    @patch("sys.argv", ["fetch_sources.py", "--plex-version", "other"])
+    @patch("fetch_sources.extract_faces")
+    @patch("fetch_sources.fetch_archive")
+    def test_plex_override_keeps_fira_digest_and_requires_both_italics(self, fetch, extract):
+        self.assertEqual(main(), 0)
+        fira, plex = fetch.call_args_list
+        self.assertEqual(fira.args[2], BuildConfig.load().sources["FiraCode"]["sha256"])
+        self.assertIn("/other/", plex.args[0])
+        self.assertIsNone(plex.args[2])
+        self.assertCountEqual(
+            plex.args[3],
+            [
+                "TrueType/IBM-Plex-Mono/IBMPlexMono-Italic.ttf",
+                "TrueType/IBM-Plex-Mono/IBMPlexMono-BoldItalic.ttf",
+            ],
+        )
+        self.assertEqual(extract.call_args.args, (plex.args[1], plex.args[3]))
+
     def test_corrupt_cache_is_replaced_only_after_validation(self):
         with TemporaryDirectory() as temp, patch.dict("os.environ", {"GH_MIRROR": ""}):
             root = Path(temp)

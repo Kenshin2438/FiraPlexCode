@@ -12,22 +12,14 @@ from fontTools.ttLib import TTFont
 from fontTools.ttLib.tables._c_m_a_p import CmapSubtable
 from PIL import Image, ImageDraw, ImageFont
 
-from _common import (
-    ROOT,
-    STAGE1_DIR,
-    STAGE2_DIR,
-    STYLES,
-    load_config,
-    make_logger,
-    stage1_font,
-    stage2_font,
-)
+from firaplex import ROOT, STAGE1_DIR, STAGE2_DIR, make_logger
+from firaplex.model import BuildConfig, FontFace
 
 log = make_logger("image")
 
-SCALE = 2  # render at 2x for retina displays
+SCALE = 2  # Render at double resolution for high-density displays.
 FONT_SIZE = 20 * SCALE
-# Keep synthetic glyph IDs out of the Nerd Font icon ranges in planes 0 and 15.
+# Use private code points in plane 16 to avoid Nerd Font icons in planes 0 and 15.
 PUA_BASE = 0x100000
 
 BG = "#0d1117"
@@ -44,9 +36,7 @@ COLORS = {
 
 ICON_ROW = [0xE61E, 0xE70C, 0xE718, 0xF02D, 0xF179, 0xF17A, 0xF268, 0xF308, 0xF41B, 0xF469]
 
-# Sample lines: lists of (text, style, color) segments. Ligature-bearing text
-# stays inside a single segment - shaping happens per segment, so a ligature
-# split across two segments would not form.
+# Each (text, style, color) segment is shaped separately. Keep operators like !== intact.
 LINES: list[list[tuple[str, str, str]]] = [
     [("// FiraCode ligatures + IBM Plex Mono italics + Nerd Font icons", "Italic", "comment")],
     [
@@ -90,22 +80,25 @@ LINES: list[list[tuple[str, str, str]]] = [
 
 
 def find_fonts() -> dict[str, Path]:
-    cfg = load_config()
-    standard = next(v for v in cfg["variants"] if v["id"] == "standard")
-    for root, font_path in ((STAGE2_DIR, stage2_font), (STAGE1_DIR, stage1_font)):
-        fonts = {style: font_path(root, cfg, standard, style) for style in STYLES}
-        if all(p.is_file() for p in fonts.values()):
+    """Prefer Stage 2, but never mix patched and unpatched faces in the same image."""
+    variants = BuildConfig.load().select("standard")
+    if not variants:
+        raise ValueError("The sample image requires the standard variant in config.json.")
+    faces = variants[0].faces
+    for root, path_for in ((STAGE2_DIR, FontFace.stage2_path), (STAGE1_DIR, FontFace.stage1_path)):
+        fonts = {face.style.ps_subfamily: path_for(face, root) for face in faces}
+        if all(path.is_file() for path in fonts.values()):
             return fonts
     raise FileNotFoundError("No complete set of Standard fonts found. Run build_firaplex.py first.")
 
 
 def remap_glyphs_to_pua(font_path: Path) -> bytes:
-    """Expose unencoded ligatures to Pillow without changing the source font."""
+    """Map glyph IDs to temporary code points so Pillow can draw unencoded ligatures."""
     with TTFont(font_path, recalcTimestamp=False) as font, io.BytesIO() as buf:
         cmap = font["cmap"]
         subtable = cmap.getcmap(3, 10)
         if subtable is None:
-            # A full Unicode cmap takes precedence over BMP-only records.
+            # Plane 16 needs a full Unicode cmap. Seed it with the existing text mappings.
             subtable = CmapSubtable.newSubtable(12)
             subtable.platformID, subtable.platEncID, subtable.language = 3, 10, 0
             subtable.cmap = dict(font.getBestCmap())
@@ -118,7 +111,7 @@ def remap_glyphs_to_pua(font_path: Path) -> bytes:
 
 
 class StyleRenderer:
-    """Shapes and draws one style of the family."""
+    """Use the same in-memory font for shaping and drawing so glyph IDs agree."""
 
     def __init__(self, font_path: Path):
         data = remap_glyphs_to_pua(font_path)
@@ -133,7 +126,7 @@ class StyleRenderer:
     def draw_segment(
         self, draw: ImageDraw.ImageDraw, x: float, top: float, text: str, fill: str
     ) -> float:
-        """Shape and draw ``text`` at pen position ``x``; return the new pen x."""
+        """Draw one segment and return the starting x coordinate of the next, in pixels."""
         buf = hb.Buffer()
         buf.add_str(text)
         buf.guess_segment_properties()

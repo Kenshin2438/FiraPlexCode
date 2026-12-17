@@ -88,9 +88,8 @@ class ReleaseTests(unittest.TestCase):
             folder.mkdir(parents=True)
             for style in STYLES:
                 path = folder / f"{family.replace(' ', '')}-{style}.ttf"
-                make_font(
-                    path, family, style, variant["fixed_pitch"] or STYLES[style][1] == "italic"
-                )
+                fixed_pitch = variant_id != "propo" or STYLES[style][1] == "italic"
+                make_font(path, family, style, fixed_pitch)
                 faces[path] = family, style
             (folder / "unexpected.ttf").write_bytes(b"not a face")
         return faces
@@ -195,10 +194,7 @@ class ReleaseTests(unittest.TestCase):
     def test_missing_icon_notice_prevents_release(self):
         self.make_faces("mono")
         repo = self.stage2.parent / "Checkout"
-        scripts = repo / "scripts"
-        scripts.mkdir(parents=True)
-        for name in ("package.py", "_common.py"):
-            copyfile(ROOT / "scripts" / name, scripts / name)
+        copytree(ROOT / "scripts", repo / "scripts")
         for name in ("config.json", "README.md", "LICENSES.md"):
             copyfile(ROOT / name, repo / name)
         copytree(ROOT / "licenses", repo / "licenses")
@@ -227,8 +223,9 @@ class ReleaseTests(unittest.TestCase):
 
         path = next(p for p in faces if p.name.endswith("-Regular.ttf"))
         with TTFont(path) as font:
-            font["head"].macStyle |= 1  # Must be clear in Regular.
-            font["post"].isFixedPitch = 1  # Must be false for Propo.
+            font["head"].macStyle |= 1  # Mark Regular as bold.
+            # Reverse the expected pitch for both Propo faces: upright varies, italic is fixed.
+            font["post"].isFixedPitch = 1
             for table in font["cmap"].tables:
                 table.cmap.pop(0xF0001, None)
             font.save(path)

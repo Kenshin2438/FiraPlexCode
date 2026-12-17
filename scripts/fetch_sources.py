@@ -13,7 +13,8 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from urllib.request import Request, urlopen
 
-from _common import CACHE_DIR, SOURCES_DIR, firacode_filename, load_config, make_logger
+from firaplex import CACHE_DIR, SOURCES_DIR, make_logger
+from firaplex.model import BuildConfig
 
 log = make_logger("fetch")
 
@@ -39,6 +40,7 @@ def check_archive(path: Path, sha256: str | None, members: Collection[str]) -> N
 def fetch_archive(
     url: str, dest: Path, sha256: str | None, members: Collection[str], *, force: bool
 ) -> None:
+    """Replace the cache only after the download passes validation, even with --force."""
     if dest.is_file() and not force:
         try:
             check_archive(dest, sha256, members)
@@ -68,6 +70,7 @@ def fetch_archive(
 
 
 def extract_faces(archive: Path, members: dict[str, Path]) -> None:
+    """Check all member paths up front, then replace each destination individually."""
     with zipfile.ZipFile(archive) as zipped:
         require_members(zipped, members)
         for member, dest in members.items():
@@ -90,27 +93,32 @@ def main() -> int:
     parser.add_argument("--plex-version", help="Override the pinned IBM Plex release.")
     args = parser.parse_args()
 
-    cfg = load_config()
-    sources = cfg["sources"]
+    config = BuildConfig.load()
+    if not config.variants:
+        log("no configured variants to fetch")
+        return 1
+
     fira_faces = {}
-    for variant in cfg["variants"]:
-        for style in ("Regular", "Bold"):
-            name = firacode_filename(variant, style)
-            fira_faces[name] = args.sources / "firacode-nerd" / variant["id"] / name
-    plex_faces = {
-        f"{sources['ibm_plex_archive_path']}/{name}": args.sources / "plex-mono" / name
-        for name in ("IBMPlexMono-Italic.ttf", "IBMPlexMono-BoldItalic.ttf")
-    }
+    plex_faces = {}
+    plex_dir = config.sources["IBMPlex"]["archive_path"]
+    for variant in config.variants:
+        for face in variant.faces:
+            path = face.source_path(args.sources)
+            if face.style.is_italic:
+                plex_faces[f"{plex_dir}/{path.name}"] = path
+            else:
+                fira_faces[path.name] = path
 
     try:
-        for key, name, override, members in (
-            ("firacode_nerd", "FiraCode", args.firacode_version, fira_faces),
-            ("ibm_plex", "IBMPlex", args.plex_version, plex_faces),
+        for name, override, members in (
+            ("FiraCode", args.firacode_version, fira_faces),
+            ("IBMPlex", args.plex_version, plex_faces),
         ):
-            pinned = sources[f"{key}_version"]
-            version = override or pinned
-            checksum = sources[f"{key}_sha256"] if version == pinned else None
-            url = sources[f"{key}_url_template"].format(version=version)
+            source = config.sources[name]
+            version = override or source["version"]
+            # The pinned digest covers one release. Other versions still need every member.
+            checksum = source["sha256"] if version == source["version"] else None
+            url = source["url"].format(version=version)
             archive = args.cache / f"{name}-{version}.zip"
             fetch_archive(url, archive, checksum, members, force=args.force)
             extract_faces(archive, members)
