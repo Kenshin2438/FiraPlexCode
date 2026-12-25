@@ -32,17 +32,24 @@ class FontFaceTests(unittest.TestCase):
         self.assertTrue(standard.fixed_pitch)
         self.assertEqual(standard.patcher_flags, ("--complete",))
 
-    def test_bold_italic_uses_plex_outlines_and_matching_firacode_donor(self):
-        face = self.faces["BoldItalic"]
+    def test_italics_use_plex_outlines_and_matching_firacode_donors(self):
         sources = Path("Source fonts")
-        self.assertEqual(
-            face.source_path(sources), sources / "plex-mono/IBMPlexMono-BoldItalic.ttf"
-        )
-        self.assertEqual(
-            face.firacode_path(sources),
-            sources / "firacode-nerd/propo/FiraCodeNerdFontPropo-Bold.ttf",
-        )
-        self.assertEqual(face.firacode_path(sources), self.faces["Bold"].source_path(sources))
+        for upright, italic, plex in (
+            ("Light", "LightItalic", "LightItalic"),
+            ("Regular", "Italic", "Italic"),
+            ("Retina", "RetinaItalic", "TextItalic"),
+            ("Medium", "MediumItalic", "MediumItalic"),
+            ("SemiBold", "SemiBoldItalic", "SemiBoldItalic"),
+            ("Bold", "BoldItalic", "BoldItalic"),
+        ):
+            with self.subTest(italic=italic):
+                face = self.faces[italic]
+                self.assertEqual(
+                    face.source_path(sources), sources / f"plex-mono/IBMPlexMono-{plex}.ttf"
+                )
+                donor = sources / f"firacode-nerd/propo/FiraCodeNerdFontPropo-{upright}.ttf"
+                self.assertEqual(face.firacode_path(sources), donor)
+                self.assertEqual(self.faces[upright].source_path(sources), donor)
 
     def test_variant_suffix_is_added_only_in_stage_two(self):
         face = self.faces["BoldItalic"]
@@ -51,6 +58,16 @@ class FontFaceTests(unittest.TestCase):
         self.assertEqual(
             face.stage2_path(root), root / "NerdFontPropo/FiraPlexCodeNerdFontPropo-BoldItalic.ttf"
         )
+
+    def test_legacy_names_fit_windows_gdi_and_identify_each_face(self):
+        seen = set()
+        for variant in BuildConfig.load().variants:
+            for face in variant.faces:
+                family, style = face.style.legacy_names(variant.family)
+                with self.subTest(family=family, style=style):
+                    self.assertLessEqual(len(family.encode("utf-16-le")), 31 * 2)
+                    self.assertNotIn((family, style), seen)
+                    seen.add((family, style))
 
     @patch.object(Path, "is_file", return_value=True)
     @patch.object(Path, "stat", side_effect=FileNotFoundError("removed during verification"))

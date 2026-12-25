@@ -57,9 +57,10 @@ class FaceChecks:
     def check_names(self, font: TTFont) -> None:
         family = self.face.variant.family
         style = self.face.style
+        legacy_family, legacy_style = style.legacy_names(family)
         names = {
-            1: family,
-            2: style.subfamily,
+            1: legacy_family,
+            2: legacy_style,
             4: f"{family} {style.subfamily}",
             6: style.postscript_name(family),
             16: family,
@@ -80,7 +81,7 @@ class FaceChecks:
         for bit, label, expected in (
             (0, "italic", style.is_italic),
             (5, "bold", style.is_bold),
-            (6, "regular", not (style.is_bold or style.is_italic)),
+            (6, "regular", style.is_regular),
             (9, "oblique", False),
         ):
             self.expect(f"OS/2.fsSelection {label}", bool(os2.fsSelection & (1 << bit)), expected)

@@ -17,9 +17,25 @@ TARGET_UPM = 1950
 
 @dataclass(frozen=True)
 class StyleSpec:
-    subfamily: str
-    is_bold: bool = False
+    weight_name: str
+    weight: int
     is_italic: bool = False
+
+    @property
+    def subfamily(self) -> str:
+        if not self.is_italic:
+            return self.weight_name
+        return "Italic" if self.weight == 400 else f"{self.weight_name} Italic"
+
+    def legacy_names(self, family: str) -> tuple[str, str]:
+        # Legacy applications can link only Regular, Italic, Bold and Bold Italic.
+        if self.weight in (400, 700):
+            return family, self.subfamily
+        legacy_family = f"{family} {self.weight_name}"
+        # Windows GDI reserves one of LOGFONT's 32 characters for the terminator.
+        if len(legacy_family) > 31:
+            legacy_family = legacy_family.replace(" Nerd Font ", " NF ")
+        return legacy_family, "Italic" if self.is_italic else "Regular"
 
     @property
     def ps_subfamily(self) -> str:
@@ -29,19 +45,28 @@ class StyleSpec:
         return f"{family.replace(' ', '')}-{self.ps_subfamily}"
 
     @property
-    def weight(self) -> int:
-        return 700 if self.is_bold else 400
+    def is_bold(self) -> bool:
+        return self.weight == 700
+
+    @property
+    def is_regular(self) -> bool:
+        return self.weight == 400 and not self.is_italic
 
     @property
     def italic_angle(self) -> float:
         return -10.0 if self.is_italic else 0.0
 
 
-STYLES = (
-    StyleSpec("Regular"),
-    StyleSpec("Bold", is_bold=True),
-    StyleSpec("Italic", is_italic=True),
-    StyleSpec("Bold Italic", is_bold=True, is_italic=True),
+WEIGHTS = (
+    ("Light", 300),
+    ("Regular", 400),
+    ("Retina", 450),
+    ("Medium", 500),
+    ("SemiBold", 600),
+    ("Bold", 700),
+)
+STYLES = tuple(
+    StyleSpec(name, weight, italic) for name, weight in WEIGHTS for italic in (False, True)
 )
 
 
@@ -80,14 +105,15 @@ class FontFace:
 
     def firacode_path(self, sources_dir: Path) -> Path:
         """Return the upright source that also supplies ligatures for the matching italic."""
-        weight = "Bold" if self.style.is_bold else "Regular"
         suffix = {"standard": "", "mono": "Mono", "propo": "Propo"}[self.variant.id]
-        filename = f"FiraCodeNerdFont{suffix}-{weight}.ttf"
+        filename = f"FiraCodeNerdFont{suffix}-{self.style.weight_name}.ttf"
         return sources_dir / "firacode-nerd" / self.variant.id / filename
 
     def source_path(self, sources_dir: Path) -> Path:
         if self.style.is_italic:
-            return sources_dir / "plex-mono" / f"IBMPlexMono-{self.style.ps_subfamily}.ttf"
+            # Both fonts use weight 450, called Retina in Fira Code and Text in Plex.
+            style = "TextItalic" if self.style.weight == 450 else self.style.ps_subfamily
+            return sources_dir / "plex-mono" / f"IBMPlexMono-{style}.ttf"
         return self.firacode_path(sources_dir)
 
     def stage1_path(self, root: Path) -> Path:

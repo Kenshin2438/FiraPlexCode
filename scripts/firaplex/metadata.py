@@ -25,10 +25,11 @@ def _replace_name_records(font: TTFont, records: dict[int, str]) -> None:
 
 def _name_records(config: BuildConfig, family: str, style: StyleSpec) -> dict[int, str]:
     postscript_name = style.postscript_name(family)
+    legacy_family, legacy_style = style.legacy_names(family)
     return {
         0: config.copyright,
-        1: family,
-        2: style.subfamily,
+        1: legacy_family,
+        2: legacy_style,
         3: f"{config.version};{config.vendor_id};{postscript_name}",  # Unique font identifier
         4: f"{family} {style.subfamily}",  # Full font name
         5: f"Version {config.version}",
@@ -43,7 +44,7 @@ def _name_records(config: BuildConfig, family: str, style: StyleSpec) -> dict[in
             "See LICENSES.md for notices."
         ),
         14: config.license_url,
-        # Keep typographic names in sync with legacy IDs 1 and 2.
+        # Group all weights under the same typographic family.
         16: family,
         17: style.subfamily,
         18: "",  # FontForge can leave a competing Macintosh full name.
@@ -57,7 +58,7 @@ def _selection_flags(style: StyleSpec) -> int:
         selection |= 1 << 0
     if style.is_bold:
         selection |= 1 << 5
-    if not (style.is_italic or style.is_bold):
+    if style.is_regular:
         selection |= 1 << 6  # REGULAR
     return selection
 

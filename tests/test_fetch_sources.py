@@ -24,20 +24,34 @@ class SourceArchiveTests(unittest.TestCase):
     @patch("sys.argv", ["fetch_sources.py", "--plex-version", "other"])
     @patch("fetch_sources.extract_faces")
     @patch("fetch_sources.fetch_archive")
-    def test_plex_override_keeps_fira_digest_and_requires_both_italics(self, fetch, extract):
+    def test_plex_override_keeps_fira_digest_and_requires_all_source_faces(self, fetch, extract):
         self.assertEqual(main(), 0)
         fira, plex = fetch.call_args_list
         self.assertEqual(fira.args[2], BuildConfig.load().sources["FiraCode"]["sha256"])
+        self.assertCountEqual(
+            fira.args[3],
+            [
+                f"FiraCodeNerdFont{suffix}-{weight}.ttf"
+                for suffix in ("", "Mono", "Propo")
+                for weight in ("Light", "Regular", "Retina", "Medium", "SemiBold", "Bold")
+            ],
+        )
         self.assertIn("/other/", plex.args[0])
         self.assertIsNone(plex.args[2])
         self.assertCountEqual(
             plex.args[3],
             [
+                "TrueType/IBM-Plex-Mono/IBMPlexMono-LightItalic.ttf",
                 "TrueType/IBM-Plex-Mono/IBMPlexMono-Italic.ttf",
+                "TrueType/IBM-Plex-Mono/IBMPlexMono-TextItalic.ttf",
+                "TrueType/IBM-Plex-Mono/IBMPlexMono-MediumItalic.ttf",
+                "TrueType/IBM-Plex-Mono/IBMPlexMono-SemiBoldItalic.ttf",
                 "TrueType/IBM-Plex-Mono/IBMPlexMono-BoldItalic.ttf",
             ],
         )
-        self.assertEqual(extract.call_args.args, (plex.args[1], plex.args[3]))
+        fira_extract, plex_extract = extract.call_args_list
+        self.assertEqual(fira_extract.args, (fira.args[1], fira.args[3]))
+        self.assertEqual(plex_extract.args, (plex.args[1], plex.args[3]))
 
     def test_corrupt_cache_is_replaced_only_after_validation(self):
         with TemporaryDirectory() as temp, patch.dict("os.environ", {"GH_MIRROR": ""}):

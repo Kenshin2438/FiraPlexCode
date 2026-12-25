@@ -17,9 +17,17 @@ ROOT = Path(__file__).resolve().parents[1]
 CONFIG = json.loads((ROOT / "config.json").read_text(encoding="utf-8"))
 VARIANTS = {variant["id"]: variant for variant in CONFIG["variants"]}
 STYLES = {
+    "Light": ("Light", "normal", 300),
+    "LightItalic": ("Light Italic", "italic", 300),
     "Regular": ("Regular", "normal", 400),
-    "Bold": ("Bold", "normal", 700),
     "Italic": ("Italic", "italic", 400),
+    "Retina": ("Retina", "normal", 450),
+    "RetinaItalic": ("Retina Italic", "italic", 450),
+    "Medium": ("Medium", "normal", 500),
+    "MediumItalic": ("Medium Italic", "italic", 500),
+    "SemiBold": ("SemiBold", "normal", 600),
+    "SemiBoldItalic": ("SemiBold Italic", "italic", 600),
+    "Bold": ("Bold", "normal", 700),
     "BoldItalic": ("Bold Italic", "italic", 700),
 }
 CMAP = {32: "space", 45: "hyphen", 61: "equal", 97: "a", 98: "b", 0xE61E: "icon", 0xF0001: "icon2"}
@@ -43,10 +51,15 @@ def make_font(path, family, style_key, fixed_pitch):
     font.setupGlyf(dict.fromkeys(glyphs, outline))
     font.setupHorizontalMetrics(dict.fromkeys(glyphs, (600, 50)))
     font.setupHorizontalHeader(ascent=1500, descent=-450)
+    legacy_family, legacy_style = family, style
+    if weight not in (400, 700):
+        short_family = family.replace(" Nerd Font ", " NF ")
+        legacy_family = f"{short_family} {style.removesuffix(' Italic')}"
+        legacy_style = "Italic" if italic else "Regular"
     font.setupNameTable(
         {
-            1: family,
-            2: style,
+            1: legacy_family,
+            2: legacy_style,
             4: f"{family} {style}",
             6: f"{family.replace(' ', '')}-{style_key}",
             16: family,
@@ -55,7 +68,7 @@ def make_font(path, family, style_key, fixed_pitch):
     )
     selection = 1 if italic else 0
     selection |= (1 << 5) if bold else 0
-    selection |= (1 << 6) if not (bold or italic) else 0
+    selection |= (1 << 6) if weight == 400 and not italic else 0
     font.setupOS2(usWeightClass=weight, fsSelection=selection)
     font.font["head"].macStyle = int(bold) | (int(italic) << 1)
     font.setupPost(italicAngle=-10 if italic else 0, isFixedPitch=int(fixed_pitch))
@@ -169,6 +182,7 @@ class ReleaseTests(unittest.TestCase):
 
     def test_default_releases_include_all_faces(self):
         faces = self.make_faces(*VARIANTS)
+        self.cli("verify", "--dir", self.stage2)
         self.package()
         self.assertEqual(len(list(self.out.glob("*.zip"))), 2 * (len(VARIANTS) + 1))
         self.assert_release_pair("all", faces)
@@ -214,6 +228,21 @@ class ReleaseTests(unittest.TestCase):
         self.assertIn("WeatherIcons.txt", diagnostics)
         self.assertFalse(self.out.exists())
 
+    def test_verify_rejects_retina_as_regular_family_member(self):
+        faces = self.make_faces("mono")
+        path = next(p for p in faces if p.name.endswith("-Retina.ttf"))
+        family, _ = faces[path]
+        with TTFont(path) as font:
+            font["name"].setName(family, 1, 3, 1, 0x409)
+            font["name"].setName("Retina", 2, 3, 1, 0x409)
+            font["OS/2"].fsSelection |= 1 << 6
+            font.save(path)
+        diagnostics = self.cli("verify", "--dir", self.stage2, "--variant", "mono", status=1)
+        self.assertIn(path.name, diagnostics)
+        self.assertIn("Windows name[1]", diagnostics)
+        self.assertIn("Windows name[2]", diagnostics)
+        self.assertIn("OS/2.fsSelection regular", diagnostics)
+
     def test_verify_checks_selected_faces_and_rejects_wrong_metadata(self):
         faces = self.make_faces("propo")
         self.cli("verify", "--dir", self.stage2, "--variant", "propo")
@@ -224,7 +253,7 @@ class ReleaseTests(unittest.TestCase):
         path = next(p for p in faces if p.name.endswith("-Regular.ttf"))
         with TTFont(path) as font:
             font["head"].macStyle |= 1  # Mark Regular as bold.
-            # Reverse the expected pitch for both Propo faces: upright varies, italic is fixed.
+            # Reverse the expected pitch for the 400 pair: upright varies, italic is fixed.
             font["post"].isFixedPitch = 1
             for table in font["cmap"].tables:
                 table.cmap.pop(0xF0001, None)
