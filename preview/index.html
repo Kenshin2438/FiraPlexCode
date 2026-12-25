@@ -14,7 +14,7 @@
 <h1>FiraPlexCode preview</h1>
 <p class="meta">
   This preview uses the web fonts in <code>../dist/web/</code> — no
-  system install needed. Italics use IBM Plex Mono; regular/bold come
+  system install needed. Italics use IBM Plex Mono; upright styles come
   from FiraCode Nerd Font.
 </p>
 
@@ -24,6 +24,16 @@
       <option selected>FiraPlexCode Nerd Font</option>
       <option>FiraPlexCode Nerd Font Mono</option>
       <option>FiraPlexCode Nerd Font Propo</option>
+    </select>
+  </label>
+  <label>weight
+    <select id="weight">
+      <option value="300">Light (300)</option>
+      <option value="400" selected>Regular (400)</option>
+      <option value="450">Retina (450)</option>
+      <option value="500">Medium (500)</option>
+      <option value="600">SemiBold (600)</option>
+      <option value="700">Bold (700)</option>
     </select>
   </label>
   <label>size
@@ -40,7 +50,7 @@
 </div>
 <p class="meta" id="font-status" role="status"></p>
 
-<h2>Code sample (mixed regular / italic / bold)</h2>
+<h2>Code sample (mixed upright / italic / bold)</h2>
 <pre class="sample"><span class="tok-c">// Async data pipeline with arrow ligatures and fancy operators</span>
 <span class="tok-k">import</span> { fetchUser, type User } <span class="tok-k">from</span> <span class="tok-s">"./api"</span>;
 

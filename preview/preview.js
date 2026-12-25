@@ -1,9 +1,14 @@
 (function () {
   const root = document.documentElement;
   const family = document.getElementById("family");
+  const weight = document.getElementById("weight");
   const size = document.getElementById("size");
   const liga = document.getElementById("liga");
   const status = document.getElementById("font-status");
+  const styles = Array.from(weight.options).flatMap(({ text, value }) => [
+    [text, "normal", value], [`${text} italic`, "italic", value]
+  ]);
+  const weightAliases = { normal: "400", bold: "700" };
 
   async function setFamily() {
     const name = family.value;
@@ -19,12 +24,8 @@
     const faces = Array.from(document.fonts).filter(face =>
       face.family.replace(/^["']|["']$/g, "") === name
     );
-    const results = await Promise.all([
-      ["Regular", "normal", "400"], ["Bold", "normal", "700"],
-      ["Italic", "italic", "400"], ["Bold italic", "italic", "700"]
-    ].map(async ([label, style, weight]) => {
-      const keyword = weight === "400" ? "normal" : "bold";
-      const face = faces.find(f => f.style === style && (f.weight === weight || f.weight === keyword));
+    const results = await Promise.all(styles.map(async ([label, style, value]) => {
+      const face = faces.find(f => f.style === style && (weightAliases[f.weight] || f.weight) === value);
       try {
         if (face) { await face.load(); return null; }
       } catch {
@@ -36,7 +37,10 @@
     const missing = results.filter(Boolean);
     status.textContent = missing.length
       ? `${name}: could not load ${missing.join(", ")}. Check that dist/web was built and is being served.`
-      : `${name}: all four styles loaded.`;
+      : `${name}: all ${styles.length} styles loaded.`;
+  }
+  function setWeight() {
+    root.style.setProperty("--fw", weight.value);
   }
   function setSize() {
     root.style.setProperty("--fs", `${size.value}px`);
@@ -47,10 +51,12 @@
   }
 
   family.addEventListener("change", setFamily);
+  weight.addEventListener("change", setWeight);
   size.addEventListener("change", setSize);
   liga.addEventListener("change", setLiga);
 
   setFamily();
+  setWeight();
   setSize();
   setLiga();
 })();

@@ -53,6 +53,7 @@ h2 {
 
 .sample {
   font-family: var(--ff, "FiraPlexCode Nerd Font"), ui-monospace, monospace;
+  font-weight: var(--fw, 400);
   font-size: var(--fs, 15px);
   font-synthesis: none;
   font-feature-settings: var(--ff-feat, "calt" 1, "liga" 1);
@@ -74,7 +75,8 @@ pre {
 .controls label, .controls select { min-width: 0; }
 
 .tok-c { color: var(--comment); font-style: italic; }
-.tok-k { color: var(--keyword); font-weight: 700; }
+.tok-k { color: var(--keyword); }
+.tok-k, .sample strong { font-weight: 700; }
 .tok-s { color: var(--string); }
 .tok-n { color: var(--number); }
 
