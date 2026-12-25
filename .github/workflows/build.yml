@@ -2,19 +2,10 @@ name: build
 
 on:
   push:
-    branches: [main]
-    tags: ["v*"]
-  pull_request:
-    branches: [main]
-  workflow_dispatch:
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
 
 permissions:
   contents: read
-
-concurrency:
-  # Cancel stale branch and PR runs, but keep each tagged release run isolated.
-  group: ${{ github.workflow }}-${{ github.ref_type == 'tag' && github.run_id || github.ref }}
-  cancel-in-progress: ${{ github.ref_type != 'tag' }}
 
 defaults:
   run:
@@ -22,7 +13,8 @@ defaults:
 
 jobs:
   build:
-    runs-on: ubuntu-24.04
+    if: ${{ !github.event.deleted }}
+    runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
       FONT_PATCHER_VERSION: v3.4.0
@@ -84,15 +76,9 @@ jobs:
         run: uv run --no-sync python scripts/verify.py
 
       - name: Package TTF and WOFF2
-        run: |
-          args=()
-          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
-            args+=(--version "${GITHUB_REF_NAME#v}")
-          fi
-          uv run --no-sync python scripts/package.py "${args[@]}"
+        run: uv run --no-sync python scripts/package.py --version "${GITHUB_REF_NAME#v}"
 
       - name: Upload build artifacts
-        if: github.event_name != 'pull_request'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: firaplexcode-dist
@@ -103,9 +89,8 @@ jobs:
           retention-days: 14
 
   release:
-    if: startsWith(github.ref, 'refs/tags/v')
     needs: build
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
       contents: write
