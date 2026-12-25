@@ -8,11 +8,11 @@
 uv run --locked python -m http.server --bind 127.0.0.1 8000
 ```
 
-Open <http://127.0.0.1:8000/preview/> to switch variants, sizes, and ligatures. The page loads WOFF2 from `dist/web/` and reports any missing styles.
+Open <http://127.0.0.1:8000/preview/> to compare weights and variants or check for missing web fonts.
 
 ## Desktop setup
 
-Extract a desktop ZIP or use the TTFs from `build/stage2/`. Install all four styles of the variant you want:
+Install your variant’s TTFs from a desktop ZIP or `build/stage2/`:
 
 - **Linux:** Copy the TTFs to `~/.local/share/fonts/FiraPlexCode/` and run `fc-cache -f`.
 - **macOS:** Open the TTFs in Font Book and install them.

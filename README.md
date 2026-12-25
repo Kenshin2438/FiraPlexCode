@@ -1,6 +1,6 @@
 # FiraPlexCode
 
-Fira Code with IBM Plex Mono italics. All four styles include programming ligatures and Nerd Font icons.
+Fira Code with IBM Plex Mono italics, programming ligatures and Nerd Font icons.
 
 **[Download fonts][Releases]** · [Editor settings](preview/README.md#desktop-setup) · [Build locally](#build-locally)
 
@@ -12,13 +12,11 @@ Fira Code with IBM Plex Mono italics. All four styles include programming ligatu
 | `mono` | `FiraPlexCode Nerd Font Mono` | Always one cell (terminals) |
 | `propo` | `FiraPlexCode Nerd Font Propo` | Proportional upright, single-cell italic |
 
-## Desktop
-
-Install the four TTFs for your variant, then select the family in your editor or terminal.
+Install the TTFs for your variant and select its family in your editor or terminal.
 
 ## Web
 
-Serve the contents of `*-web-<version>.zip`, including licenses, at `/fonts/firaplexcode/`. For Mono:
+Extract `*-web-<version>.zip` to `/fonts/firaplexcode/`, including licenses. For Mono:
 
 ```html
 <link rel="stylesheet" href="/fonts/firaplexcode/fonts.css">
@@ -27,7 +25,7 @@ Serve the contents of `*-web-<version>.zip`, including licenses, at `/fonts/fira
 </style>
 ```
 
-WOFF2 files retain all glyphs and ligatures. Enable CORS for cross-origin hosting.
+Enable CORS for cross-origin hosting.
 
 ## Build locally
 
@@ -35,8 +33,6 @@ Install [uv](https://docs.astral.sh/uv/) and FontForge with Python bindings:
 
 - macOS: `brew install fontforge`
 - Debian/Ubuntu: `sudo apt install fontforge python3-fontforge`
-
-From the repository root:
 
 ```bash
 uv sync --locked
@@ -52,9 +48,9 @@ uv run --locked python scripts/verify.py
 uv run --locked python scripts/package.py
 ```
 
-- **Output:** ZIPs in `dist/` and [web preview](preview/README.md#web-preview) files in `dist/web/`. Building all variants also produces combined ZIPs.
+- **Output:** ZIPs in `dist/`, [web preview](preview/README.md#web-preview) fonts in `dist/web/`.
 - **One variant:** Add `--variant mono` (or `standard`, `propo`) to the last four commands.
-- **Mirror:** `fetch_sources.py` honors `GH_MIRROR` and checks pinned hashes in `config.json`. The FontPatcher download is separate.
+- **Mirror:** `GH_MIRROR` applies to `fetch_sources.py` only.
 
 ## Development
 
